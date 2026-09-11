@@ -82,11 +82,16 @@ export class LinksController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    const ip =
-      (req.headers['x-forwarded-for'] as string)?.split(',')[0] ||
-      req.socket.remoteAddress;
+    const rawIp =
+      (req.headers['x-real-ip'] as string) ||
+      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+      (req.headers['cf-connecting-ip'] as string) ||
+      req.socket.remoteAddress ||
+      '127.0.0.1';
+
+    const ip = rawIp.replace(/^::ffff:/, ''); // Nettoyer le préfixe IPv6 local
     const userAgent = req.headers['user-agent'];
-    const referrer = req.headers['referer'] || req.headers['referrer'] as string;
+    const referrer = req.headers['referer'] || (req.headers['referrer'] as string);
 
     const originalUrl = await this.linksService.recordClick(slug, {
       ip,
