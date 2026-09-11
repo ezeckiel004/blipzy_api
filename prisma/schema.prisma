@@ -35,6 +35,7 @@ model User {
 
   workspaces             WorkspaceMember[]
   sessions               Session[]
+  links                  Link[]
 
   @@map("users")
 }
@@ -47,6 +48,7 @@ model Workspace {
   updatedAt   DateTime          @updatedAt
 
   members     WorkspaceMember[]
+  links       Link[]
 
   @@map("workspaces")
 }
@@ -76,4 +78,51 @@ model Session {
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("sessions")
+}
+
+model Link {
+  id             String         @id @default(uuid())
+  title          String?
+  originalUrl    String
+  slug           String         @unique
+  clicks         Int            @default(0)
+  isActive       Boolean        @default(true)
+  expiresAt      DateTime?
+  maxClicks      Int?
+  passwordHash   String?
+  utmSource      String?
+  utmMedium      String?
+  utmCampaign    String?
+  userId         String
+  workspaceId    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace      Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  analytics      LinkClick[]
+
+  @@index([slug])
+  @@index([userId])
+  @@map("links")
+}
+
+model LinkClick {
+  id          String    @id @default(uuid())
+  linkId      String
+  ipAddress   String?
+  userAgent   String?
+  referrer    String?
+  browser     String?
+  os          String?
+  device      String?
+  country     String?
+  city        String?
+  createdAt   DateTime  @default(now())
+
+  link        Link      @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@index([linkId])
+  @@index([createdAt])
+  @@map("link_clicks")
 }

@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { MailModule } from './common/mail/mail.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { LinksModule } from './modules/links/links.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -15,6 +16,7 @@ import { AppService } from './app.service.js';
     PrismaModule,
     MailModule,
     AuthModule,
+    LinksModule,
   ],
   controllers: [AppController],
   providers: [AppService],
