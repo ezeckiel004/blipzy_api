@@ -340,11 +340,11 @@ export class AuthService {
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(payload, {
         secret: accessSecret,
-        expiresIn: '15m',
+        expiresIn: '7d', // Session valide 7 jours sans déconnexion intempestive
       }),
       this.jwtService.signAsync(payload, {
         secret: refreshSecret,
-        expiresIn: '7d',
+        expiresIn: '30d', // Refresh token 30 jours
       }),
     ]);
 

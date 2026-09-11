@@ -138,7 +138,7 @@ export class AuthController {
       httpOnly: true,
       secure: isProduction,
       sameSite: 'lax',
-      maxAge: 15 * 60 * 1000,
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 jours
     });
 
     res.cookie('refresh_token', tokens.refreshToken, {
@@ -146,7 +146,7 @@ export class AuthController {
       secure: isProduction,
       sameSite: 'lax',
       path: '/auth/refresh',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 jours
     });
   }
 
