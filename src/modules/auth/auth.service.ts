@@ -8,6 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { MailService } from '../../common/mail/mail.service.js';
 import { LoginDto, RegisterDto } from './dto/auth.dto.js';
 import { JwtPayload, Tokens, UserResponse } from './interfaces/auth.interface.js';
 
@@ -17,6 +18,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly mailService: MailService,
   ) {}
 
   async register(dto: RegisterDto): Promise<{ user: UserResponse; tokens: Tokens }> {
@@ -68,6 +70,9 @@ export class AuthService {
     });
 
     await this.updateRefreshToken(user.id, tokens.refreshToken);
+
+    // Envoi de l'email de bienvenue en tâche de fond
+    this.mailService.sendWelcomeEmail(user.email, user.name || undefined).catch(() => {});
 
     const userResponse: UserResponse = {
       id: user.id,
