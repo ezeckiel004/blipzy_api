@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -9,7 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { MailService } from '../../common/mail/mail.service.js';
-import { LoginDto, RegisterDto } from './dto/auth.dto.js';
+import { LoginDto, RegisterDto, VerifyEmailDto } from './dto/auth.dto.js';
 import { JwtPayload, Tokens, UserResponse } from './interfaces/auth.interface.js';
 
 @Injectable()
@@ -21,24 +22,57 @@ export class AuthService {
     private readonly mailService: MailService,
   ) {}
 
-  async register(dto: RegisterDto): Promise<{ user: UserResponse; tokens: Tokens }> {
+  /**
+   * Inscription : Création du compte avec code à 6 chiffres
+   * N'émet PAS de token d'accès tant que l'email n'est pas validé.
+   */
+  async register(dto: RegisterDto): Promise<{ message: string; email: string }> {
+    const email = dto.email.toLowerCase().trim();
+
     const existing = await this.prisma.user.findUnique({
-      where: { email: dto.email.toLowerCase().trim() },
+      where: { email },
     });
 
     if (existing) {
-      throw new ConflictException('Cette adresse email est déjà associée à un compte.');
+      if (existing.isEmailVerified) {
+        throw new ConflictException('Cette adresse email est déjà associée à un compte.');
+      }
+
+      // Si le compte existe mais n'a pas été validé, on régénère un nouveau code
+      const verificationCode = this.generate6DigitCode();
+      const verificationCodeExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+
+      await this.prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          verificationCode,
+          verificationCodeExpires,
+          name: dto.name || existing.name,
+        },
+      });
+
+      await this.mailService.sendVerificationCodeEmail(email, verificationCode, dto.name || existing.name || undefined);
+      return {
+        message: 'Un nouveau code de validation vous a été envoyé par email.',
+        email,
+      };
     }
 
     const saltRounds = 12;
     const passwordHash = await bcrypt.hash(dto.password, saltRounds);
 
-    const user = await this.prisma.$transaction(async (tx: any) => {
+    const verificationCode = this.generate6DigitCode();
+    const verificationCodeExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+
+    await this.prisma.$transaction(async (tx: any) => {
       const createdUser = await tx.user.create({
         data: {
-          email: dto.email.toLowerCase().trim(),
+          email,
           passwordHash,
           name: dto.name || null,
+          isEmailVerified: false,
+          verificationCode,
+          verificationCodeExpires,
         },
       });
 
@@ -62,32 +96,117 @@ export class AuthService {
       return createdUser;
     });
 
-    const tokens = await this.generateTokens({
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-      plan: user.plan,
+    // Envoi du code par mail (Gmail SMTP)
+    await this.mailService.sendVerificationCodeEmail(email, verificationCode, dto.name || undefined);
+
+    return {
+      message: 'Compte créé avec succès. Veuillez entrer le code de confirmation reçu par email.',
+      email,
+    };
+  }
+
+  /**
+   * Vérification du code email à 6 chiffres
+   */
+  async verifyEmail(dto: VerifyEmailDto): Promise<{ user: UserResponse; tokens: Tokens }> {
+    const email = dto.email.toLowerCase().trim();
+    const user = await this.prisma.user.findUnique({
+      where: { email },
     });
 
-    await this.updateRefreshToken(user.id, tokens.refreshToken);
+    if (!user) {
+      throw new BadRequestException('Aucun compte trouvé avec cet email.');
+    }
 
-    // Envoi de l'email de bienvenue en tâche de fond
-    this.mailService.sendWelcomeEmail(user.email, user.name || undefined).catch(() => {});
+    if (user.isEmailVerified) {
+      throw new BadRequestException('Cet email est déjà validé. Vous pouvez vous connecter.');
+    }
+
+    if (!user.verificationCode || !user.verificationCodeExpires) {
+      throw new BadRequestException('Aucun code de validation en attente. Veuillez en redemander un.');
+    }
+
+    if (new Date() > user.verificationCodeExpires) {
+      throw new BadRequestException('Ce code a expiré. Veuillez demander un nouveau code.');
+    }
+
+    if (user.verificationCode.trim() !== dto.code.trim()) {
+      throw new BadRequestException('Code de validation incorrect.');
+    }
+
+    // Validation du compte et réinitialisation du code
+    const updatedUser = await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        isEmailVerified: true,
+        verificationCode: null,
+        verificationCodeExpires: null,
+      },
+    });
+
+    // Émission des tokens pour connexion automatique après validation
+    const tokens = await this.generateTokens({
+      sub: updatedUser.id,
+      email: updatedUser.email,
+      role: updatedUser.role,
+      plan: updatedUser.plan,
+    });
+
+    await this.updateRefreshToken(updatedUser.id, tokens.refreshToken);
+
+    // Envoi de l'email de bienvenue final
+    this.mailService.sendWelcomeEmail(updatedUser.email, updatedUser.name || undefined).catch(() => {});
 
     const userResponse: UserResponse = {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      plan: user.plan,
-      isEmailVerified: user.isEmailVerified,
-      avatarUrl: user.avatarUrl,
-      createdAt: user.createdAt,
+      id: updatedUser.id,
+      email: updatedUser.email,
+      name: updatedUser.name,
+      role: updatedUser.role,
+      plan: updatedUser.plan,
+      isEmailVerified: updatedUser.isEmailVerified,
+      avatarUrl: updatedUser.avatarUrl,
+      createdAt: updatedUser.createdAt,
     };
 
     return { user: userResponse, tokens };
   }
 
+  /**
+   * Renvoyer un code de validation
+   */
+  async resendVerificationCode(email: string): Promise<{ message: string }> {
+    const cleanEmail = email.toLowerCase().trim();
+    const user = await this.prisma.user.findUnique({
+      where: { email: cleanEmail },
+    });
+
+    if (!user) {
+      throw new BadRequestException('Aucun compte trouvé avec cette adresse email.');
+    }
+
+    if (user.isEmailVerified) {
+      throw new BadRequestException('Cet email est déjà validé. Vous pouvez vous connecter directement.');
+    }
+
+    const verificationCode = this.generate6DigitCode();
+    const verificationCodeExpires = new Date(Date.now() + 15 * 60 * 1000);
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        verificationCode,
+        verificationCodeExpires,
+      },
+    });
+
+    await this.mailService.sendVerificationCodeEmail(cleanEmail, verificationCode, user.name || undefined);
+
+    return { message: 'Un nouveau code vous a été envoyé par email.' };
+  }
+
+  /**
+   * Connexion : Bloque l'accès si l'email n'est pas encore validé
+   */
   async login(dto: LoginDto): Promise<{ user: UserResponse; tokens: Tokens }> {
     const user = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase().trim() },
@@ -100,6 +219,29 @@ export class AuthService {
     const isMatch = await bcrypt.compare(dto.password, user.passwordHash);
     if (!isMatch) {
       throw new UnauthorizedException('Identifiants de connexion invalides.');
+    }
+
+    // BLOCAGE DE SÉCURITÉ : Validation de l'email requise
+    if (!user.isEmailVerified) {
+      // On régénère automatiquement un code pour faciliter la démarche
+      const verificationCode = this.generate6DigitCode();
+      const verificationCodeExpires = new Date(Date.now() + 15 * 60 * 1000);
+
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          verificationCode,
+          verificationCodeExpires,
+        },
+      });
+
+      await this.mailService.sendVerificationCodeEmail(user.email, verificationCode, user.name || undefined);
+
+      throw new ForbiddenException({
+        message: "Veuillez valider votre adresse email avant d'accéder au dashboard. Un code à 6 chiffres vient de vous être envoyé.",
+        requiresVerification: true,
+        email: user.email,
+      });
     }
 
     const tokens = await this.generateTokens({
@@ -181,6 +323,10 @@ export class AuthService {
       avatarUrl: user.avatarUrl,
       createdAt: user.createdAt,
     };
+  }
+
+  private generate6DigitCode(): string {
+    return Math.floor(100000 + Math.random() * 900000).toString();
   }
 
   private async generateTokens(payload: JwtPayload): Promise<Tokens> {

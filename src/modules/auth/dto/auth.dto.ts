@@ -29,3 +29,20 @@ export class RefreshTokenDto {
   @IsNotEmpty({ message: 'Le refresh token est requis' })
   refreshToken!: string;
 }
+
+export class VerifyEmailDto {
+  @IsEmail({}, { message: 'Veuillez renseigner une adresse email valide' })
+  @IsNotEmpty({ message: "L'adresse email est requise" })
+  email!: string;
+
+  @IsString({ message: 'Le code de vérification doit être une chaîne' })
+  @IsNotEmpty({ message: 'Le code de vérification est requis' })
+  code!: string;
+}
+
+export class ResendCodeDto {
+  @IsEmail({}, { message: 'Veuillez renseigner une adresse email valide' })
+  @IsNotEmpty({ message: "L'adresse email est requise" })
+  email!: string;
+}
+

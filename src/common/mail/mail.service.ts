@@ -116,4 +116,57 @@ export class MailService {
       text: `Bienvenue sur Blipzy, ${displayName} ! Accédez à votre compte sur : ${appUrl}/app/dashboard`,
     });
   }
+
+  /**
+   * Template d'email de validation avec code à 6 chiffres
+   */
+  async sendVerificationCodeEmail(to: string, code: string, name?: string) {
+    const displayName = name || 'là';
+
+    const html = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #080B12; color: #F5F7FA; padding: 40px 20px;">
+        <div style="max-width: 540px; margin: 0 auto; background-color: #0D1320; border: 1px solid #263247; border-radius: 20px; padding: 36px; box-shadow: 0 16px 40px rgba(0,0,0,0.6);">
+          <div style="margin-bottom: 28px; text-align: center;">
+            <div style="display: inline-block; background-color: #151C2B; padding: 8px 16px; border-radius: 9999px; border: 1px solid #263247; margin-bottom: 12px;">
+              <span style="color: #2F6FFF; font-weight: 800; font-size: 16px; letter-spacing: 1.5px;">BLIPZY</span>
+            </div>
+            <p style="color: #94A3B8; font-size: 13px; margin: 0;">Vérification de sécurité requise</p>
+          </div>
+
+          <h2 style="color: #F5F7FA; font-size: 22px; font-weight: 700; margin: 0 0 12px 0; text-align: center;">
+            Validez votre adresse email 🔐
+          </h2>
+          <p style="color: #94A3B8; font-size: 14px; line-height: 1.6; text-align: center; margin: 0 0 24px 0;">
+            Bonjour ${displayName}, pour finaliser la création de votre compte et accéder à votre dashboard, veuillez saisir le code de vérification suivant :
+          </p>
+
+          <!-- Bloc du code à 6 chiffres -->
+          <div style="background-color: #111827; border: 2px dashed #2F6FFF; border-radius: 14px; padding: 18px 24px; text-align: center; margin: 24px 0;">
+            <span style="font-family: monospace, 'Courier New', Courier; font-size: 36px; font-weight: 800; letter-spacing: 10px; color: #2F6FFF; display: inline-block; padding-left: 10px;">
+              ${code}
+            </span>
+            <p style="color: #64748B; font-size: 11px; margin: 8px 0 0 0; text-transform: uppercase; letter-spacing: 1px;">
+              Valable pendant 15 minutes
+            </p>
+          </div>
+
+          <p style="color: #64748B; font-size: 13px; line-height: 1.5; text-align: center; margin: 20px 0 0 0;">
+            Si vous n'êtes pas à l'origine de cette demande, vous pouvez ignorer cet email en toute sécurité.
+          </p>
+
+          <hr style="border: none; border-top: 1px solid #1B2535; margin: 28px 0;" />
+          <p style="color: #64748B; font-size: 11px; text-align: center; margin: 0;">
+            Blipzy • One link. More possibilities.
+          </p>
+        </div>
+      </div>
+    `;
+
+    return this.sendMail({
+      to,
+      subject: `${code} est votre code de confirmation Blipzy ⚡`,
+      html,
+      text: `Votre code de validation Blipzy est : ${code}. Il expire dans 15 minutes.`,
+    });
+  }
 }

@@ -14,7 +14,7 @@ import type { Request, Response } from 'express';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service.js';
-import { LoginDto, RefreshTokenDto, RegisterDto } from './dto/auth.dto.js';
+import { LoginDto, RefreshTokenDto, RegisterDto, ResendCodeDto, VerifyEmailDto } from './dto/auth.dto.js';
 import { CurrentUser, Public } from '../../common/decorators/auth.decorator.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 import { JwtPayload } from './interfaces/auth.interface.js';
@@ -30,17 +30,36 @@ export class AuthController {
   @Public()
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
-  async register(
-    @Body() dto: RegisterDto,
+  async register(@Body() dto: RegisterDto) {
+    const result = await this.authService.register(dto);
+    return {
+      message: result.message,
+      email: result.email,
+      requiresVerification: true,
+    };
+  }
+
+  @Public()
+  @Post('verify-email')
+  @HttpCode(HttpStatus.OK)
+  async verifyEmail(
+    @Body() dto: VerifyEmailDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const result = await this.authService.register(dto);
+    const result = await this.authService.verifyEmail(dto);
     this.setAuthCookies(res, result.tokens);
     return {
-      message: 'Compte créé avec succès',
+      message: 'Adresse email vérifiée avec succès ! Bienvenue sur Blipzy.',
       user: result.user,
       accessToken: result.tokens.accessToken,
     };
+  }
+
+  @Public()
+  @Post('resend-code')
+  @HttpCode(HttpStatus.OK)
+  async resendCode(@Body() dto: ResendCodeDto) {
+    return await this.authService.resendVerificationCode(dto.email);
   }
 
   @Public()
