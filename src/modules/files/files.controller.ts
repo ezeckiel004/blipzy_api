@@ -78,8 +78,7 @@ export class FilesController {
   @UseGuards(JwtAuthGuard)
   @Get(':id')
   async findOne(@CurrentUser('id') userId: string, @Param('id') id: string) {
-    const file = await this.filesService.findOne(userId, id);
-    return { file };
+    return await this.filesService.findOne(userId, id);
   }
 
   /**

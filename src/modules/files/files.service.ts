@@ -206,7 +206,7 @@ export class FilesService {
   }
 
   /**
-   * Détail d'un fichier pour le propriétaire avec historique de téléchargements
+   * Détail d'un fichier pour le propriétaire avec historique et agrégation de statistiques
    */
   async findOne(userId: string, id: string) {
     const file = await this.prisma.sharedFile.findFirst({
@@ -214,7 +214,7 @@ export class FilesService {
       include: {
         downloads: {
           orderBy: { createdAt: 'desc' },
-          take: 100,
+          take: 500,
         },
       },
     });
@@ -223,11 +223,78 @@ export class FilesService {
       throw new NotFoundException('Fichier introuvable.');
     }
 
+    const totalDownloads = file.downloadsCount;
+    const now = new Date();
+
+    // Téléchargements par jour (7 derniers jours)
+    const downloadsByDate: Record<string, number> = {};
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+      const dateKey = d.toISOString().split('T')[0];
+      downloadsByDate[dateKey] = 0;
+    }
+
+    const devicesCount: Record<string, number> = {};
+    const browsersCount: Record<string, number> = {};
+    const osCount: Record<string, number> = {};
+    const countriesCount: Record<string, number> = {};
+
+    file.downloads.forEach((dl) => {
+      const dateKey = dl.createdAt.toISOString().split('T')[0];
+      if (downloadsByDate[dateKey] !== undefined) {
+        downloadsByDate[dateKey]++;
+      }
+
+      const dev = dl.device || 'Desktop';
+      devicesCount[dev] = (devicesCount[dev] || 0) + 1;
+
+      const brw = dl.browser || 'Autre';
+      browsersCount[brw] = (browsersCount[brw] || 0) + 1;
+
+      const ops = dl.os || 'Autre';
+      osCount[ops] = (osCount[ops] || 0) + 1;
+
+      const ctry = dl.country || 'Bénin';
+      countriesCount[ctry] = (countriesCount[ctry] || 0) + 1;
+    });
+
+    const formatRanked = (record: Record<string, number>) =>
+      Object.entries(record)
+        .map(([name, count]) => ({
+          name,
+          count,
+          percentage: totalDownloads > 0 ? Math.round((count / totalDownloads) * 100) : 0,
+        }))
+        .sort((a, b) => b.count - a.count);
+
     return {
-      ...this.formatFile(file),
-      hasPassword: !!file.passwordHash,
-      isExpired: file.expiresAt ? new Date(file.expiresAt) < new Date() : false,
-      isLimitReached: file.maxDownloads ? file.downloadsCount >= file.maxDownloads : false,
+      file: {
+        ...this.formatFile(file),
+        hasPassword: !!file.passwordHash,
+        isExpired: file.expiresAt ? new Date(file.expiresAt) < new Date() : false,
+        isLimitReached: file.maxDownloads ? file.downloadsCount >= file.maxDownloads : false,
+      },
+      stats: {
+        totalDownloads,
+        totalViews: file.viewsCount,
+        downloadsOverTime: Object.entries(downloadsByDate).map(([date, downloads]) => ({
+          date,
+          downloads,
+        })),
+        devices: formatRanked(devicesCount),
+        browsers: formatRanked(browsersCount),
+        os: formatRanked(osCount),
+        countries: formatRanked(countriesCount),
+        recentActivity: file.downloads.slice(0, 50).map((dl) => ({
+          id: dl.id,
+          ipAddress: dl.ipAddress,
+          browser: dl.browser,
+          os: dl.os,
+          device: dl.device,
+          country: dl.country,
+          createdAt: dl.createdAt,
+        })),
+      },
     };
   }
 
