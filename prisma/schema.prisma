@@ -38,6 +38,7 @@ model User {
   links                  Link[]
   qrCodes                QrCode[]
   sharedFiles            SharedFile[]
+  forms                  Form[]
 
   @@map("users")
 }
@@ -53,6 +54,7 @@ model Workspace {
   links       Link[]
   qrCodes     QrCode[]
   sharedFiles SharedFile[]
+  forms       Form[]
 
   @@map("workspaces")
 }
@@ -261,3 +263,46 @@ model FileDownload {
   @@index([createdAt])
   @@map("file_downloads")
 }
+
+model Form {
+  id                String           @id @default(uuid())
+  title             String
+  description       String?
+  slug              String           @unique
+  fieldsConfig      Json             // Tableau JSON des champs configurés
+  submitButtonText  String           @default("Envoyer")
+  successMessage    String           @default("Merci pour votre réponse !")
+  redirectUrl       String?
+  isPublished       Boolean          @default(true)
+  viewsCount        Int              @default(0)
+  submissionsCount  Int              @default(0)
+
+  userId            String
+  workspaceId       String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace         Workspace?       @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  submissions       FormSubmission[]
+
+  @@index([slug])
+  @@index([userId])
+  @@map("forms")
+}
+
+model FormSubmission {
+  id          String   @id @default(uuid())
+  formId      String
+  data        Json     // Données saisies par le répondant
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  form        Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
+
+  @@index([formId])
+  @@index([createdAt])
+  @@map("form_submissions")
+}
+

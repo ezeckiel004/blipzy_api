@@ -1,0 +1,116 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { FormsService } from './forms.service.js';
+import { CreateFormDto, SubmitFormDto, UpdateFormDto } from './dto/form.dto.js';
+import { CurrentUser, Public } from '../../common/decorators/auth.decorator.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+
+@Controller('forms')
+export class FormsController {
+  constructor(private readonly formsService: FormsService) {}
+
+  @UseGuards(JwtAuthGuard)
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  async create(@CurrentUser('id') userId: string, @Body() dto: CreateFormDto) {
+    const form = await this.formsService.create(userId, dto);
+    return {
+      message: 'Formulaire créé avec succès !',
+      form,
+      id: form.id,
+      slug: form.slug,
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('quotas')
+  async getQuotas(@CurrentUser('id') userId: string) {
+    return await this.formsService.getUserQuotas(userId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get()
+  async findAll(@CurrentUser('id') userId: string) {
+    const forms = await this.formsService.findAll(userId);
+    return { forms };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get(':id')
+  async findOne(@CurrentUser('id') userId: string, @Param('id') id: string) {
+    return await this.formsService.findOne(userId, id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch(':id')
+  async update(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateFormDto,
+  ) {
+    const form = await this.formsService.update(userId, id, dto);
+    return {
+      message: 'Formulaire mis à jour avec succès.',
+      form,
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete(':id')
+  async delete(@CurrentUser('id') userId: string, @Param('id') id: string) {
+    return await this.formsService.delete(userId, id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get(':id/export')
+  async exportCsv(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const { filename, csv } = await this.formsService.exportCsv(userId, id);
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(csv);
+  }
+
+  // ==========================================
+  // ENDPOINTS PUBLICS (POUR LES RÉPONDANTS)
+  // ==========================================
+
+  @Public()
+  @Get('public/:slug')
+  async getPublicForm(@Param('slug') slug: string) {
+    return await this.formsService.getPublicForm(slug);
+  }
+
+  @Public()
+  @Post('public/:slug/submit')
+  @HttpCode(HttpStatus.OK)
+  async submit(
+    @Param('slug') slug: string,
+    @Body() dto: SubmitFormDto,
+    @Req() req: Request,
+  ) {
+    const reqInfo = {
+      ip: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress,
+      userAgent: req.headers['user-agent'],
+    };
+
+    return await this.formsService.submit(slug, dto, reqInfo);
+  }
+}

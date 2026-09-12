@@ -1,0 +1,389 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service.js';
+import {
+  CreateFormDto,
+  FormFieldDefinition,
+  SubmitFormDto,
+  UpdateFormDto,
+} from './dto/form.dto.js';
+
+export interface PlanFormLimits {
+  maxForms: number;
+}
+
+const PLAN_FORM_LIMITS: Record<string, PlanFormLimits> = {
+  FREE: { maxForms: 1 },
+  STARTER: { maxForms: 5 },
+  PRO: { maxForms: 99999 },
+};
+
+@Injectable()
+export class FormsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Quotas formulaires de l'utilisateur
+   */
+  async getUserQuotas(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        _count: {
+          select: { forms: true },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur introuvable.');
+    }
+
+    const limits = user.role === 'ADMIN'
+      ? { maxForms: 99999 }
+      : (PLAN_FORM_LIMITS[user.plan] || PLAN_FORM_LIMITS.FREE);
+
+    return {
+      plan: user.plan,
+      role: user.role,
+      usedForms: user._count.forms,
+      maxForms: limits.maxForms,
+    };
+  }
+
+  /**
+   * Créer un formulaire
+   */
+  async create(userId: string, dto: CreateFormDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        _count: {
+          select: { forms: true },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur introuvable.');
+    }
+
+    const limits = user.role === 'ADMIN'
+      ? { maxForms: 99999 }
+      : (PLAN_FORM_LIMITS[user.plan] || PLAN_FORM_LIMITS.FREE);
+
+    if (user._count.forms >= limits.maxForms) {
+      throw new ForbiddenException(
+        `Vous avez atteint la limite de ${limits.maxForms} formulaire(s) actif(s) pour votre forfait ${user.plan}. Passez à Starter ou Pro pour en créer davantage.`,
+      );
+    }
+
+    // Slug unique
+    let slug = dto.slug?.trim();
+    if (slug) {
+      const existing = await this.prisma.form.findUnique({ where: { slug } });
+      if (existing) {
+        throw new ConflictException(`Le lien personnalisé « ${slug} » est déjà utilisé.`);
+      }
+    } else {
+      slug = await this.generateUniqueSlug();
+    }
+
+    const workspaceMember = await this.prisma.workspaceMember.findFirst({
+      where: { userId },
+    });
+
+    const form = await this.prisma.form.create({
+      data: {
+        title: dto.title.trim(),
+        description: dto.description?.trim() || null,
+        slug,
+        fieldsConfig: dto.fieldsConfig as any,
+        submitButtonText: dto.submitButtonText?.trim() || 'Envoyer',
+        successMessage: dto.successMessage?.trim() || 'Merci pour votre réponse !',
+        redirectUrl: dto.redirectUrl?.trim() || null,
+        isPublished: dto.isPublished !== undefined ? dto.isPublished : true,
+        userId,
+        workspaceId: workspaceMember?.workspaceId || null,
+      },
+    });
+
+    return form;
+  }
+
+  /**
+   * Lister tous les formulaires de l'utilisateur
+   */
+  async findAll(userId: string) {
+    return await this.prisma.form.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: {
+          select: { submissions: true },
+        },
+      },
+    });
+  }
+
+  /**
+   * Détails d'un formulaire et ses réponses avec statistiques
+   */
+  async findOne(userId: string, id: string) {
+    const form = await this.prisma.form.findFirst({
+      where: { id, userId },
+      include: {
+        submissions: {
+          orderBy: { createdAt: 'desc' },
+          take: 500,
+        },
+      },
+    });
+
+    if (!form) {
+      throw new NotFoundException('Formulaire introuvable.');
+    }
+
+    // Statistiques par jour sur les 7 derniers jours
+    const now = new Date();
+    const submissionsByDate: Record<string, number> = {};
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+      const dateKey = d.toISOString().split('T')[0];
+      submissionsByDate[dateKey] = 0;
+    }
+
+    form.submissions.forEach((sub) => {
+      const dateKey = sub.createdAt.toISOString().split('T')[0];
+      if (submissionsByDate[dateKey] !== undefined) {
+        submissionsByDate[dateKey]++;
+      }
+    });
+
+    const completionRate = form.viewsCount > 0
+      ? Math.round((form.submissionsCount / form.viewsCount) * 100)
+      : 0;
+
+    return {
+      form,
+      stats: {
+        totalViews: form.viewsCount,
+        totalSubmissions: form.submissionsCount,
+        completionRate,
+        submissionsOverTime: Object.entries(submissionsByDate).map(([date, count]) => ({
+          date,
+          count,
+        })),
+        recentSubmissions: form.submissions.slice(0, 100),
+      },
+    };
+  }
+
+  /**
+   * Mettre à jour un formulaire
+   */
+  async update(userId: string, id: string, dto: UpdateFormDto) {
+    const form = await this.prisma.form.findFirst({
+      where: { id, userId },
+    });
+
+    if (!form) {
+      throw new NotFoundException('Formulaire introuvable.');
+    }
+
+    return await this.prisma.form.update({
+      where: { id },
+      data: {
+        title: dto.title !== undefined ? dto.title.trim() : form.title,
+        description: dto.description !== undefined ? dto.description?.trim() || null : form.description,
+        fieldsConfig: dto.fieldsConfig !== undefined ? (dto.fieldsConfig as any) : form.fieldsConfig,
+        submitButtonText: dto.submitButtonText !== undefined ? dto.submitButtonText.trim() : form.submitButtonText,
+        successMessage: dto.successMessage !== undefined ? dto.successMessage.trim() : form.successMessage,
+        redirectUrl: dto.redirectUrl !== undefined ? dto.redirectUrl?.trim() || null : form.redirectUrl,
+        isPublished: dto.isPublished !== undefined ? dto.isPublished : form.isPublished,
+      },
+    });
+  }
+
+  /**
+   * Supprimer un formulaire
+   */
+  async delete(userId: string, id: string) {
+    const form = await this.prisma.form.findFirst({
+      where: { id, userId },
+    });
+
+    if (!form) {
+      throw new NotFoundException('Formulaire introuvable.');
+    }
+
+    await this.prisma.form.delete({ where: { id } });
+    return { message: 'Formulaire supprimé avec succès.' };
+  }
+
+  /**
+   * Informations publiques d'un formulaire pour les répondants
+   */
+  async getPublicForm(slug: string) {
+    const form = await this.prisma.form.findUnique({
+      where: { slug },
+      include: {
+        user: {
+          select: {
+            name: true,
+          },
+        },
+      },
+    });
+
+    if (!form) {
+      throw new NotFoundException('Ce formulaire n’existe pas.');
+    }
+
+    if (!form.isPublished) {
+      throw new ForbiddenException('Ce formulaire est actuellement fermé et n’accepte plus de réponses.');
+    }
+
+    // Incrémenter les vues
+    await this.prisma.form.update({
+      where: { id: form.id },
+      data: { viewsCount: { increment: 1 } },
+    });
+
+    return {
+      id: form.id,
+      title: form.title,
+      description: form.description,
+      slug: form.slug,
+      fieldsConfig: form.fieldsConfig,
+      submitButtonText: form.submitButtonText,
+      isPublished: form.isPublished,
+      creatorName: form.user?.name || 'Blipzy',
+    };
+  }
+
+  /**
+   * Soumettre des réponses à un formulaire public
+   */
+  async submit(slug: string, dto: SubmitFormDto, reqInfo?: { ip?: string; userAgent?: string }) {
+    const form = await this.prisma.form.findUnique({
+      where: { slug },
+    });
+
+    if (!form) {
+      throw new NotFoundException('Formulaire introuvable.');
+    }
+
+    if (!form.isPublished) {
+      throw new ForbiddenException('Ce formulaire est fermé.');
+    }
+
+    // Validation des champs obligatoires
+    const fields = (form.fieldsConfig as unknown as FormFieldDefinition[]) || [];
+    for (const field of fields) {
+      if (field.required) {
+        const val = dto.data[field.id];
+        if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
+          throw new BadRequestException(`Le champ « ${field.label} » est obligatoire.`);
+        }
+      }
+    }
+
+    // Enregistrement de la soumission
+    await Promise.all([
+      this.prisma.formSubmission.create({
+        data: {
+          formId: form.id,
+          data: dto.data as any,
+          ipAddress: reqInfo?.ip || null,
+          userAgent: reqInfo?.userAgent || null,
+        },
+      }),
+      this.prisma.form.update({
+        where: { id: form.id },
+        data: { submissionsCount: { increment: 1 } },
+      }),
+    ]);
+
+    return {
+      success: true,
+      message: form.successMessage,
+      redirectUrl: form.redirectUrl,
+    };
+  }
+
+  /**
+   * Exporter toutes les réponses d'un formulaire au format CSV
+   */
+  async exportCsv(userId: string, id: string): Promise<{ filename: string; csv: string }> {
+    const form = await this.prisma.form.findFirst({
+      where: { id, userId },
+      include: {
+        submissions: {
+          orderBy: { createdAt: 'desc' },
+        },
+      },
+    });
+
+    if (!form) {
+      throw new NotFoundException('Formulaire introuvable.');
+    }
+
+    const fields = (form.fieldsConfig as unknown as FormFieldDefinition[]) || [];
+    
+    // Entête du CSV
+    const headers = ['Date de soumission', 'Adresse IP', ...fields.map((f) => f.label.replace(/"/g, '""'))];
+    const csvRows: string[] = [headers.map((h) => `"${h}"`).join(',')];
+
+    // Lignes de données
+    for (const sub of form.submissions) {
+      const data = (sub.data as Record<string, any>) || {};
+      const dateStr = sub.createdAt.toISOString();
+      const ipStr = sub.ipAddress || '';
+
+      const values = [
+        `"${dateStr}"`,
+        `"${ipStr}"`,
+        ...fields.map((f) => {
+          const val = data[f.id];
+          if (val === undefined || val === null) return '""';
+          if (Array.isArray(val)) {
+            return `"${val.join('; ').replace(/"/g, '""')}"`;
+          }
+          return `"${String(val).replace(/"/g, '""')}"`;
+        }),
+      ];
+
+      csvRows.push(values.join(','));
+    }
+
+    return {
+      filename: `reponses-${form.slug}-${Date.now()}.csv`,
+      csv: csvRows.join('\r\n'),
+    };
+  }
+
+  private async generateUniqueSlug(): Promise<string> {
+    const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let slug = '';
+    let isUnique = false;
+
+    while (!isUnique) {
+      slug = '';
+      for (let i = 0; i < 6; i++) {
+        slug += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      const existing = await this.prisma.form.findUnique({ where: { slug } });
+      if (!existing) {
+        isUnique = true;
+      }
+    }
+
+    return slug;
+  }
+}
