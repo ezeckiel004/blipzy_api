@@ -1,0 +1,200 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Res,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Request, Response } from 'express';
+import { FilesService } from './files.service.js';
+import { UpdateFileDto, UploadedFilePayload, UploadFileDto, VerifyFilePasswordDto } from './dto/file.dto.js';
+import { CurrentUser, Public } from '../../common/decorators/auth.decorator.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+
+@Controller('files')
+export class FilesController {
+  constructor(private readonly filesService: FilesService) {}
+
+  /**
+   * Upload d'un fichier avec gestion de quotas et stockage Cloudflare R2
+   */
+  @UseGuards(JwtAuthGuard)
+  @Post('upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 1024 * 1024 * 1024, // 1 Go max supporté par NestJS
+      },
+    }),
+  )
+  @HttpCode(HttpStatus.CREATED)
+  async upload(
+    @CurrentUser('id') userId: string,
+    @UploadedFile() file: any,
+    @Body() dto: UploadFileDto,
+  ) {
+    const sharedFile = await this.filesService.upload(userId, file as UploadedFilePayload, dto);
+    return {
+      message: 'Fichier uploadé et partagé avec succès !',
+      file: sharedFile,
+      id: sharedFile.id,
+      slug: sharedFile.slug,
+    };
+  }
+
+  /**
+   * Quotas de fichiers de l'utilisateur
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('quotas')
+  async getQuotas(@CurrentUser('id') userId: string) {
+    return await this.filesService.getUserQuotas(userId);
+  }
+
+  /**
+   * Liste des fichiers de l'utilisateur
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get()
+  async findAll(@CurrentUser('id') userId: string) {
+    const files = await this.filesService.findAll(userId);
+    return { files };
+  }
+
+  /**
+   * Détails d'un fichier et son historique de téléchargements
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get(':id')
+  async findOne(@CurrentUser('id') userId: string, @Param('id') id: string) {
+    const file = await this.filesService.findOne(userId, id);
+    return { file };
+  }
+
+  /**
+   * Mise à jour des paramètres d'un fichier (titre, mot de passe, expiration, limite)
+   */
+  @UseGuards(JwtAuthGuard)
+  @Patch(':id')
+  async update(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateFileDto,
+  ) {
+    const file = await this.filesService.update(userId, id, dto);
+    return {
+      message: 'Fichier mis à jour avec succès.',
+      file,
+    };
+  }
+
+  /**
+   * Suppression d'un fichier
+   */
+  @UseGuards(JwtAuthGuard)
+  @Delete(':id')
+  async delete(@CurrentUser('id') userId: string, @Param('id') id: string) {
+    return await this.filesService.delete(userId, id);
+  }
+
+  // ==========================================
+  // ENDPOINTS PUBLICS (TÉLÉCHARGEMENT & PRÉVISUALISATION)
+  // ==========================================
+
+  /**
+   * Informations publiques d'un fichier (pour affichage de la page de téléchargement)
+   */
+  @Public()
+  @Get('public/:slug')
+  async getPublicInfo(@Param('slug') slug: string) {
+    return await this.filesService.getPublicInfo(slug);
+  }
+
+  /**
+   * Vérification du mot de passe pour un fichier protégé
+   */
+  @Public()
+  @Post('public/:slug/verify-password')
+  @HttpCode(HttpStatus.OK)
+  async verifyPassword(
+    @Param('slug') slug: string,
+    @Body() dto: VerifyFilePasswordDto,
+  ) {
+    return await this.filesService.verifyPassword(slug, dto.password);
+  }
+
+  /**
+   * Téléchargement sécurisé du fichier
+   * Supporte la redirection Cloudflare R2 ou le streaming direct local
+   */
+  @Public()
+  @Get('public/:slug/download')
+  async download(
+    @Param('slug') slug: string,
+    @Query('password') password: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const reqInfo = {
+      ip: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress,
+      userAgent: req.headers['user-agent'],
+    };
+
+    const downloadResult = await this.filesService.prepareDownload(slug, password, reqInfo);
+
+    if (downloadResult.type === 'redirect') {
+      return res.redirect(downloadResult.url);
+    }
+
+    // Stream fallback
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${encodeURIComponent(downloadResult.file.originalName)}"`,
+    );
+    res.setHeader('Content-Type', downloadResult.contentType || downloadResult.file.mimeType);
+    if (downloadResult.contentLength) {
+      res.setHeader('Content-Length', downloadResult.contentLength);
+    }
+
+    return downloadResult.stream.pipe(res);
+  }
+
+  /**
+   * Prévisualisation en ligne du fichier (PDF, image, audio)
+   */
+  @Public()
+  @Get('public/:slug/preview')
+  async preview(
+    @Param('slug') slug: string,
+    @Query('password') password: string | undefined,
+    @Res() res: Response,
+  ) {
+    const previewResult = await this.filesService.preparePreview(slug, password);
+
+    if (previewResult.type === 'redirect') {
+      return res.redirect(previewResult.url);
+    }
+
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${encodeURIComponent(previewResult.file.originalName)}"`,
+    );
+    res.setHeader('Content-Type', previewResult.contentType || previewResult.file.mimeType);
+    if (previewResult.contentLength) {
+      res.setHeader('Content-Length', previewResult.contentLength);
+    }
+
+    return previewResult.stream.pipe(res);
+  }
+}

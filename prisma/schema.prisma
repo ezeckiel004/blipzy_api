@@ -37,6 +37,7 @@ model User {
   sessions               Session[]
   links                  Link[]
   qrCodes                QrCode[]
+  sharedFiles            SharedFile[]
 
   @@map("users")
 }
@@ -51,6 +52,7 @@ model Workspace {
   members     WorkspaceMember[]
   links       Link[]
   qrCodes     QrCode[]
+  sharedFiles SharedFile[]
 
   @@map("workspaces")
 }
@@ -209,4 +211,53 @@ model QrScan {
   @@index([qrCodeId])
   @@index([createdAt])
   @@map("qr_scans")
+}
+
+model SharedFile {
+  id             String         @id @default(uuid())
+  title          String
+  originalName   String
+  slug           String         @unique
+  fileKey        String         // Storage key in Cloudflare R2 / bucket
+  fileUrl        String?        // Direct CDN or Public URL if public bucket
+  fileSize       BigInt         // File size in bytes
+  mimeType       String
+  extension      String
+  passwordHash   String?        // Hashed password if protected
+  expiresAt      DateTime?      // Expiration date
+  maxDownloads   Int?           // Limit download count
+  downloadsCount Int            @default(0)
+  viewsCount     Int            @default(0)
+  isActive       Boolean        @default(true)
+
+  userId         String
+  workspaceId    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace      Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  downloads      FileDownload[]
+
+  @@index([slug])
+  @@index([userId])
+  @@map("shared_files")
+}
+
+model FileDownload {
+  id          String      @id @default(uuid())
+  fileId      String
+  ipAddress   String?
+  userAgent   String?
+  device      String?
+  browser     String?
+  os          String?
+  country     String?     @default("Bénin")
+  createdAt   DateTime    @default(now())
+
+  file        SharedFile  @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([fileId])
+  @@index([createdAt])
+  @@map("file_downloads")
 }

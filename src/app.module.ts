@@ -5,6 +5,7 @@ import { MailModule } from './common/mail/mail.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { LinksModule } from './modules/links/links.module.js';
 import { QrCodesModule } from './modules/qr-codes/qr-codes.module.js';
+import { FilesModule } from './modules/files/files.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -19,6 +20,7 @@ import { AppService } from './app.service.js';
     AuthModule,
     LinksModule,
     QrCodesModule,
+    FilesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
