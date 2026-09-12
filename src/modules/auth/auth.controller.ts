@@ -14,7 +14,15 @@ import type { Request, Response } from 'express';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service.js';
-import { LoginDto, RefreshTokenDto, RegisterDto, ResendCodeDto, VerifyEmailDto } from './dto/auth.dto.js';
+import {
+  LoginDto,
+  RefreshTokenDto,
+  RegisterDto,
+  RequestPlanChangeDto,
+  ResendCodeDto,
+  SubmitSupportTicketDto,
+  VerifyEmailDto,
+} from './dto/auth.dto.js';
 import { CurrentUser, Public } from '../../common/decorators/auth.decorator.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
 import { JwtPayload } from './interfaces/auth.interface.js';
@@ -129,6 +137,26 @@ export class AuthController {
   async getMe(@CurrentUser('id') userId: string) {
     const user = await this.authService.getMe(userId);
     return { user };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('request-plan')
+  @HttpCode(HttpStatus.OK)
+  async requestPlanChange(
+    @CurrentUser('id') userId: string,
+    @Body() dto: RequestPlanChangeDto,
+  ) {
+    return await this.authService.requestPlanChange(userId, dto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('support-ticket')
+  @HttpCode(HttpStatus.OK)
+  async submitSupportTicket(
+    @CurrentUser('id') userId: string,
+    @Body() dto: SubmitSupportTicketDto,
+  ) {
+    return await this.authService.submitSupportTicket(userId, dto);
   }
 
   private setAuthCookies(res: Response, tokens: { accessToken: string; refreshToken: string }) {

@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -10,7 +11,13 @@ import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { MailService } from '../../common/mail/mail.service.js';
-import { LoginDto, RegisterDto, VerifyEmailDto } from './dto/auth.dto.js';
+import {
+  LoginDto,
+  RegisterDto,
+  RequestPlanChangeDto,
+  SubmitSupportTicketDto,
+  VerifyEmailDto,
+} from './dto/auth.dto.js';
 import { JwtPayload, Tokens, UserResponse } from './interfaces/auth.interface.js';
 
 @Injectable()
@@ -370,5 +377,68 @@ export class AuthService {
       where: { id: userId },
       data: { refreshTokenHash: hash },
     });
+  }
+
+  /**
+   * Demande de changement de plan / abonnement (Envoyée à l'admin kantchiezeckiel@gmail.com)
+   */
+  async requestPlanChange(userId: string, dto: RequestPlanChangeDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur introuvable.');
+    }
+
+    const adminEmail = 'kantchiezeckiel@gmail.com';
+    await this.mailService.sendPlanChangeRequestEmail(
+      adminEmail,
+      {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        currentPlan: user.plan,
+      },
+      dto.requestedPlan,
+      dto.note,
+      dto.paymentMethod,
+    );
+
+    return {
+      success: true,
+      message: `Votre demande pour le plan ${dto.requestedPlan.toUpperCase()} a bien été transmise à l'administrateur ! Vous serez contacté très rapidement pour la finalisation.`,
+    };
+  }
+
+  /**
+   * Soumission d'un message au Centre d'Aide / Support
+   */
+  async submitSupportTicket(userId: string, dto: SubmitSupportTicketDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur introuvable.');
+    }
+
+    const adminEmail = 'kantchiezeckiel@gmail.com';
+    await this.mailService.sendSupportMessageEmail(
+      adminEmail,
+      {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+      },
+      dto.subject,
+      dto.message,
+      dto.category,
+    );
+
+    return {
+      success: true,
+      message: 'Votre message a bien été transmis à l\'administrateur et à notre équipe technique. Nous vous répondrons très rapidement par email.',
+    };
   }
 }

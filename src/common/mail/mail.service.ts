@@ -234,4 +234,168 @@ export class MailService {
       text: `Votre code de validation Blipzy est : ${code}. Il expire dans 15 minutes.`,
     });
   }
+
+  /**
+   * Notification à l'admin pour changement de plan / abonnement
+   */
+  async sendPlanChangeRequestEmail(
+    adminEmail: string,
+    user: { id: string; name?: string | null; email: string; currentPlan: string },
+    requestedPlan: string,
+    note?: string,
+    paymentMethod?: string,
+  ) {
+    const userName = user.name || 'Utilisateur Blipzy';
+    const dateStr = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Porto-Novo' });
+
+    const adminHtml = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #080B12; color: #F5F7FA; padding: 40px 20px;">
+        <div style="max-width: 580px; margin: 0 auto; background-color: #0D1320; border: 1px solid #263247; border-radius: 20px; padding: 32px; box-shadow: 0 10px 40px rgba(0,0,0,0.6);">
+          <div style="border-bottom: 1px solid #1B2535; padding-bottom: 20px; margin-bottom: 24px; display: flex; align-items: center; justify-content: space-between;">
+            <h1 style="color: #2F6FFF; font-size: 22px; margin: 0; font-weight: 800;">BLIPZY BILLING</h1>
+            <span style="background-color: #111827; border: 1px solid #263247; color: #38BDF8; font-size: 11px; padding: 4px 10px; rounded: 8px;">Nouvelle demande de plan</span>
+          </div>
+
+          <h2 style="font-size: 18px; color: #F5F7FA; margin: 0 0 16px 0;">
+            Demande de passage au plan <span style="color: #2F6FFF; font-weight: 800;">${requestedPlan.toUpperCase()}</span> ⚡
+          </h2>
+
+          <p style="color: #94A3B8; font-size: 14px; line-height: 1.5; margin-bottom: 24px;">
+            Un utilisateur souhaite mettre à niveau son compte. Voici les détails pour lui activer son abonnement :
+          </p>
+
+          <table style="width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 24px; background-color: #111827; border-radius: 12px; overflow: hidden;">
+            <tbody>
+              <tr style="border-bottom: 1px solid #1B2535;">
+                <td style="padding: 12px 16px; color: #64748B; font-weight: 600; width: 140px;">Nom complet :</td>
+                <td style="padding: 12px 16px; color: #F5F7FA; font-weight: 700;">${userName}</td>
+              </tr>
+              <tr style="border-bottom: 1px solid #1B2535;">
+                <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Email :</td>
+                <td style="padding: 12px 16px; color: #38BDF8;"><a href="mailto:${user.email}" style="color: #38BDF8; text-decoration: none;">${user.email}</a></td>
+              </tr>
+              <tr style="border-bottom: 1px solid #1B2535;">
+                <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Plan actuel :</td>
+                <td style="padding: 12px 16px; color: #94A3B8;">${user.currentPlan}</td>
+              </tr>
+              <tr style="border-bottom: 1px solid #1B2535;">
+                <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Plan demandé :</td>
+                <td style="padding: 12px 16px; color: #2F6FFF; font-weight: 800;">${requestedPlan.toUpperCase()}</td>
+              </tr>
+              ${paymentMethod ? `
+              <tr style="border-bottom: 1px solid #1B2535;">
+                <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Paiement :</td>
+                <td style="padding: 12px 16px; color: #F5F7FA;">${paymentMethod}</td>
+              </tr>` : ''}
+              ${note ? `
+              <tr style="border-bottom: 1px solid #1B2535;">
+                <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Note client :</td>
+                <td style="padding: 12px 16px; color: #F5F7FA;">${note}</td>
+              </tr>` : ''}
+              <tr>
+                <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Date :</td>
+                <td style="padding: 12px 16px; color: #94A3B8;">${dateStr}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div style="background-color: #151C2B; border: 1px solid #263247; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
+            <p style="color: #94A3B8; font-size: 12px; margin: 0; line-height: 1.6;">
+              <strong>Action administrateur requise :</strong> Vous pouvez mettre à jour le plan de l'utilisateur dans Supabase (table <code>users</code>, colonne <code>plan</code> = <code>${requestedPlan.toUpperCase()}</code>) après réception du paiement.
+            </p>
+          </div>
+
+          <p style="color: #64748B; font-size: 11px; text-align: center; margin: 0;">
+            Notification automatique générée par Blipzy API.
+          </p>
+        </div>
+      </div>
+    `;
+
+    // Envoi de l'email à l'admin
+    await this.sendMail({
+      to: adminEmail,
+      subject: `🔔 [Blipzy] Demande de plan ${requestedPlan.toUpperCase()} — ${userName} (${user.email})`,
+      html: adminHtml,
+      text: `Nouvelle demande de plan ${requestedPlan} par ${userName} (${user.email}).`,
+    });
+
+    // Confirmation au client
+    const clientHtml = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #080B12; color: #F5F7FA; padding: 40px 20px;">
+        <div style="max-width: 540px; margin: 0 auto; background-color: #0D1320; border: 1px solid #263247; border-radius: 20px; padding: 32px;">
+          <h1 style="color: #2F6FFF; font-size: 22px; margin: 0 0 16px 0; font-weight: 800;">BLIPZY</h1>
+          <h2 style="color: #F5F7FA; font-size: 18px; margin: 0 0 12px 0;">Demande reçue avec succès ! 🚀</h2>
+          <p style="color: #94A3B8; font-size: 14px; line-height: 1.6;">
+            Bonjour ${userName}, nous avons bien reçu votre demande de passage au forfait <strong>${requestedPlan.toUpperCase()}</strong>.
+          </p>
+          <p style="color: #94A3B8; font-size: 14px; line-height: 1.6;">
+            Notre équipe vous contactera très rapidement pour finaliser l'activation de vos fonctionnalités.
+          </p>
+          <hr style="border: none; border-top: 1px solid #1B2535; margin: 24px 0;" />
+          <p style="color: #64748B; font-size: 12px; margin: 0;">
+            L'équipe Blipzy • One link. More possibilities.
+          </p>
+        </div>
+      </div>
+    `;
+
+    this.sendMail({
+      to: user.email,
+      subject: `Demande de forfait ${requestedPlan.toUpperCase()} bien reçue ⚡`,
+      html: clientHtml,
+      text: `Bonjour ${userName}, votre demande de passage au plan ${requestedPlan} a bien été reçue.`,
+    }).catch(() => {});
+
+    return true;
+  }
+
+  /**
+   * Notification à l'admin pour message du Centre d'Aide / Support
+   */
+  async sendSupportMessageEmail(
+    adminEmail: string,
+    user: { id: string; name?: string | null; email: string },
+    subject: string,
+    message: string,
+    category?: string,
+  ) {
+    const userName = user.name || 'Utilisateur';
+    const dateStr = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Porto-Novo' });
+
+    const html = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #080B12; color: #F5F7FA; padding: 40px 20px;">
+        <div style="max-width: 580px; margin: 0 auto; background-color: #0D1320; border: 1px solid #263247; border-radius: 20px; padding: 32px;">
+          <div style="border-bottom: 1px solid #1B2535; padding-bottom: 16px; margin-bottom: 20px;">
+            <h1 style="color: #2F6FFF; font-size: 20px; margin: 0; font-weight: 800;">BLIPZY SUPPORT</h1>
+            <p style="color: #94A3B8; font-size: 12px; margin: 4px 0 0 0;">Nouveau ticket d'assistance client</p>
+          </div>
+
+          <h2 style="font-size: 16px; color: #F5F7FA; margin: 0 0 12px 0;">
+            Objet : <span style="color: #38BDF8;">${subject}</span>
+          </h2>
+
+          <p style="color: #64748B; font-size: 12px; margin-bottom: 16px;">
+            De : <strong>${userName}</strong> (<a href="mailto:${user.email}" style="color: #38BDF8;">${user.email}</a>) ${category ? `• Catégorie : <em>${category}</em>` : ''} • Date : ${dateStr}
+          </p>
+
+          <div style="background-color: #111827; border: 1px solid #263247; border-radius: 12px; padding: 20px; color: #F5F7FA; font-size: 14px; line-height: 1.6; white-space: pre-wrap; margin-bottom: 24px;">
+            ${message}
+          </div>
+
+          <a href="mailto:${user.email}?subject=Re: ${encodeURIComponent(subject)}" style="display: inline-block; background-color: #2F6FFF; color: #FFFFFF; text-decoration: none; padding: 10px 20px; border-radius: 10px; font-weight: 600; font-size: 13px;">
+            Répondre directement par email →
+          </a>
+        </div>
+      </div>
+    `;
+
+    return await this.sendMail({
+      to: adminEmail,
+      subject: `💬 [Blipzy Support] ${userName} : ${subject}`,
+      html,
+      text: `Message de support de ${userName} (${user.email}) : ${subject}\n\n${message}`,
+    });
+  }
 }
+

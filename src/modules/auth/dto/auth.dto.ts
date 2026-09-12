@@ -46,3 +46,31 @@ export class ResendCodeDto {
   email!: string;
 }
 
+export class RequestPlanChangeDto {
+  @IsString({ message: 'Le nom du forfait souhaité est requis' })
+  @IsNotEmpty({ message: 'Le forfait ne peut pas être vide' })
+  requestedPlan!: string;
+
+  @IsString()
+  @IsOptional()
+  note?: string;
+
+  @IsString()
+  @IsOptional()
+  paymentMethod?: string;
+}
+
+export class SubmitSupportTicketDto {
+  @IsString({ message: 'Le sujet de votre message est requis' })
+  @IsNotEmpty({ message: 'Le sujet ne peut pas être vide' })
+  subject!: string;
+
+  @IsString({ message: 'Le contenu du message est requis' })
+  @IsNotEmpty({ message: 'Le message ne peut pas être vide' })
+  message!: string;
+
+  @IsString()
+  @IsOptional()
+  category?: string;
+}
+
