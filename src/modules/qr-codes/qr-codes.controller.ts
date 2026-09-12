@@ -1,0 +1,132 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { QrCodesService } from './qr-codes.service.js';
+import { CreateQrCodeDto, UpdateQrCodeDto } from './dto/qr-code.dto.js';
+import { CurrentUser, Public } from '../../common/decorators/auth.decorator.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+
+@Controller('qr-codes')
+export class QrCodesController {
+  constructor(private readonly qrCodesService: QrCodesService) {}
+
+  @UseGuards(JwtAuthGuard)
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  async create(@CurrentUser('id') userId: string, @Body() dto: CreateQrCodeDto) {
+    const qr = await this.qrCodesService.create(userId, dto);
+    return {
+      message: 'QR Code créé avec succès !',
+      qr,
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get()
+  async findAll(@CurrentUser('id') userId: string) {
+    const qrCodes = await this.qrCodesService.findAll(userId);
+    return { qrCodes };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get(':id')
+  async findOne(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+  ) {
+    return await this.qrCodesService.findOneWithAnalytics(userId, id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch(':id')
+  async update(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateQrCodeDto,
+  ) {
+    const qr = await this.qrCodesService.update(userId, id, dto);
+    return {
+      message: 'QR Code mis à jour avec succès.',
+      qr,
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete(':id')
+  async delete(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+  ) {
+    return await this.qrCodesService.delete(userId, id);
+  }
+
+  @Public()
+  @Get(':id/render')
+  async renderImage(
+    @Param('id') id: string,
+    @Query('format') format: 'png' | 'svg' = 'png',
+    @Query('size') size?: string,
+    @Res() res?: Response,
+  ) {
+    const parsedSize = size ? parseInt(size, 10) : 512;
+    const image = await this.qrCodesService.renderImage(id, format, { size: parsedSize });
+
+    if (format === 'svg') {
+      res?.setHeader('Content-Type', 'image/svg+xml');
+      res?.setHeader('Content-Disposition', `inline; filename="qrcode-${id}.svg"`);
+      return res?.send(image);
+    }
+
+    res?.setHeader('Content-Type', 'image/png');
+    res?.setHeader('Content-Disposition', `inline; filename="qrcode-${id}.png"`);
+    return res?.send(image);
+  }
+
+  @Public()
+  @Get('scan/:slug')
+  async handleScan(
+    @Param('slug') slug: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const rawIp =
+      (req.headers['x-real-ip'] as string) ||
+      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+      req.socket.remoteAddress ||
+      '127.0.0.1';
+
+    const ip = rawIp.replace(/^::ffff:/, '');
+    const userAgent = req.headers['user-agent'];
+    const referrer = req.headers['referer'] || (req.headers['referrer'] as string);
+
+    const result = await this.qrCodesService.recordScan(slug, {
+      ip,
+      userAgent,
+      referrer,
+    });
+
+    if (!result) {
+      return res.status(404).send('QR Code introuvable ou désactivé.');
+    }
+
+    if (result.destinationUrl) {
+      return res.redirect(302, result.destinationUrl);
+    }
+
+    const frontendUrl = process.env.FRONTEND_URL || 'https://blipzy-ecru.vercel.app';
+    return res.redirect(302, `${frontendUrl}/qr/${slug}`);
+  }
+}

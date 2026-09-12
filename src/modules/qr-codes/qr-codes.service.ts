@@ -1,0 +1,340 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import * as QRCode from 'qrcode';
+import { PrismaService } from '../../prisma/prisma.service.js';
+import { CreateQrCodeDto, UpdateQrCodeDto } from './dto/qr-code.dto.js';
+import { QrCodeType } from '@prisma/client';
+
+@Injectable()
+export class QrCodesService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async create(userId: string, dto: CreateQrCodeDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        _count: {
+          select: { qrCodes: true },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur introuvable.');
+    }
+
+    if (user.plan === 'FREE' && user._count.qrCodes >= 10) {
+      throw new ForbiddenException(
+        'Vous avez atteint le quota de 10 QR codes du plan Gratuit. Passez à Starter ou Pro pour en créer davantage.',
+      );
+    }
+
+    if (user.plan === 'STARTER' && user._count.qrCodes >= 100) {
+      throw new ForbiddenException(
+        'Vous avez atteint le quota de 100 QR codes du plan Starter. Passez à Pro pour des QR codes illimités.',
+      );
+    }
+
+    let slug = dto.slug?.trim();
+    if (slug) {
+      const existing = await this.prisma.qrCode.findUnique({ where: { slug } });
+      if (existing) {
+        throw new ConflictException(`Le slug « ${slug} » est déjà utilisé.`);
+      }
+    } else {
+      slug = await this.generateUniqueSlug();
+    }
+
+    let destinationUrl = dto.destinationUrl?.trim() || null;
+    if (dto.type === QrCodeType.URL && !destinationUrl) {
+      destinationUrl = dto.content.trim();
+    }
+
+    const workspaceMember = await this.prisma.workspaceMember.findFirst({
+      where: { userId },
+    });
+
+    return await this.prisma.qrCode.create({
+      data: {
+        title: dto.title.trim(),
+        slug,
+        type: dto.type || QrCodeType.URL,
+        content: dto.content.trim(),
+        destinationUrl,
+        isDynamic: dto.isDynamic ?? true,
+        foreground: dto.foreground || '#080B12',
+        background: dto.background || '#FFFFFF',
+        dotStyle: dto.dotStyle || 'SQUARE',
+        cornerStyle: dto.cornerStyle || 'SQUARE',
+        logoUrl: dto.logoUrl || null,
+        errorCorrection: dto.errorCorrection || 'M',
+        userId,
+        workspaceId: workspaceMember?.workspaceId || null,
+      },
+    });
+  }
+  async findAll(userId: string) {
+    return await this.prisma.qrCode.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: {
+          select: { analytics: true },
+        },
+      },
+    });
+  }
+
+  async findOneWithAnalytics(userId: string, id: string) {
+    const qr = await this.prisma.qrCode.findFirst({
+      where: { id, userId },
+      include: {
+        analytics: {
+          orderBy: { createdAt: 'desc' },
+          take: 100,
+        },
+      },
+    });
+
+    if (!qr) {
+      throw new NotFoundException('QR code introuvable.');
+    }
+
+    const totalScans = qr.scans;
+    const scansByDate: Record<string, number> = {};
+    const devicesCount: Record<string, number> = {};
+    const browsersCount: Record<string, number> = {};
+    const countriesCount: Record<string, number> = {};
+
+    qr.analytics.forEach((scan) => {
+      const dateKey = scan.createdAt.toISOString().split('T')[0];
+      scansByDate[dateKey] = (scansByDate[dateKey] || 0) + 1;
+
+      const dev = scan.device || 'Mobile';
+      devicesCount[dev] = (devicesCount[dev] || 0) + 1;
+
+      const brw = scan.browser || 'Autre';
+      browsersCount[brw] = (browsersCount[brw] || 0) + 1;
+
+      const ctry = scan.country || 'Inconnu';
+      countriesCount[ctry] = (countriesCount[ctry] || 0) + 1;
+    });
+
+    const formatRanked = (record: Record<string, number>) =>
+      Object.entries(record)
+        .map(([name, count]) => ({
+          name,
+          count,
+          percentage: totalScans > 0 ? Math.round((count / totalScans) * 100) : 0,
+        }))
+        .sort((a, b) => b.count - a.count);
+
+    return {
+      qr,
+      stats: {
+        totalScans,
+        scansOverTime: Object.entries(scansByDate).map(([date, count]) => ({
+          date,
+          scans: count,
+        })),
+        devices: formatRanked(devicesCount),
+        browsers: formatRanked(browsersCount),
+        countries: formatRanked(countriesCount),
+        recentActivity: qr.analytics.slice(0, 15),
+      },
+    };
+  }
+
+  async update(userId: string, id: string, dto: UpdateQrCodeDto) {
+    const qr = await this.prisma.qrCode.findFirst({
+      where: { id, userId },
+    });
+
+    if (!qr) {
+      throw new NotFoundException('QR code introuvable.');
+    }
+
+    return await this.prisma.qrCode.update({
+      where: { id },
+      data: {
+        ...(dto.title !== undefined && { title: dto.title.trim() }),
+        ...(dto.content !== undefined && { content: dto.content.trim() }),
+        ...(dto.destinationUrl !== undefined && { destinationUrl: dto.destinationUrl.trim() }),
+        ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+        ...(dto.foreground !== undefined && { foreground: dto.foreground }),
+        ...(dto.background !== undefined && { background: dto.background }),
+        ...(dto.dotStyle !== undefined && { dotStyle: dto.dotStyle }),
+        ...(dto.cornerStyle !== undefined && { cornerStyle: dto.cornerStyle }),
+        ...(dto.logoUrl !== undefined && { logoUrl: dto.logoUrl }),
+        ...(dto.errorCorrection !== undefined && { errorCorrection: dto.errorCorrection }),
+      },
+    });
+  }
+
+  async delete(userId: string, id: string) {
+    const qr = await this.prisma.qrCode.findFirst({
+      where: { id, userId },
+    });
+
+    if (!qr) {
+      throw new NotFoundException('QR code introuvable.');
+    }
+
+    await this.prisma.qrCode.delete({
+      where: { id },
+    });
+
+    return { message: 'QR code supprimé avec succès.' };
+  }
+  async renderImage(
+    id: string,
+    format: 'png' | 'svg' = 'png',
+    options: { size?: number } = {},
+  ): Promise<string | Buffer> {
+    const qr = await this.prisma.qrCode.findUnique({
+      where: { id },
+    });
+
+    if (!qr) {
+      throw new NotFoundException('QR code introuvable.');
+    }
+
+    const payload = this.formatPayload(qr);
+    const size = options.size || 512;
+    const ecLevel = (['L', 'M', 'Q', 'H'].includes(qr.errorCorrection)
+      ? qr.errorCorrection
+      : 'M') as QRCode.QRCodeErrorCorrectionLevel;
+
+    if (format === 'svg') {
+      return await QRCode.toString(payload, {
+        type: 'svg',
+        margin: 2,
+        width: size,
+        errorCorrectionLevel: ecLevel,
+        color: {
+          dark: qr.foreground || '#080B12',
+          light: qr.background || '#FFFFFF',
+        },
+      });
+    }
+
+    return await QRCode.toBuffer(payload, {
+      type: 'png',
+      margin: 2,
+      width: size,
+      errorCorrectionLevel: ecLevel,
+      color: {
+        dark: qr.foreground || '#080B12',
+        light: qr.background || '#FFFFFF',
+      },
+    });
+  }
+
+  async recordScan(
+    slug: string,
+    reqInfo: {
+      ip?: string;
+      userAgent?: string;
+      referrer?: string;
+    },
+  ) {
+    const qr = await this.prisma.qrCode.findUnique({
+      where: { slug },
+    });
+
+    if (!qr || !qr.isActive) {
+      return null;
+    }
+
+    const parsed = this.parseUserAgent(reqInfo.userAgent);
+
+    await this.prisma.$transaction([
+      this.prisma.qrCode.update({
+        where: { id: qr.id },
+        data: { scans: { increment: 1 } },
+      }),
+      this.prisma.qrScan.create({
+        data: {
+          qrCodeId: qr.id,
+          ipAddress: reqInfo.ip || null,
+          userAgent: reqInfo.userAgent || null,
+          browser: parsed.browser,
+          os: parsed.os,
+          device: parsed.device,
+          country: 'Bénin',
+        },
+      }),
+    ]);
+
+    return {
+      destinationUrl: qr.destinationUrl,
+      type: qr.type,
+      content: qr.content,
+    };
+  }
+
+  private formatPayload(qr: {
+    isDynamic: boolean;
+    slug: string;
+    type: QrCodeType;
+    content: string;
+  }): string {
+    if (qr.isDynamic) {
+      const apiUrl = process.env.API_URL || 'https://blipzy-api.onrender.com';
+      return `${apiUrl}/api/v1/qr-codes/scan/${qr.slug}`;
+    }
+    return qr.content;
+  }
+
+  private async generateUniqueSlug(): Promise<string> {
+    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let slug = '';
+    let isUnique = false;
+
+    while (!isUnique) {
+      slug = '';
+      for (let i = 0; i < 6; i++) {
+        slug += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      const existing = await this.prisma.qrCode.findUnique({ where: { slug } });
+      if (!existing) {
+        isUnique = true;
+      }
+    }
+
+    return slug;
+  }
+
+  private parseUserAgent(ua?: string): { browser: string; os: string; device: string } {
+    if (!ua) return { browser: 'Autre', os: 'Autre', device: 'Mobile' };
+    const lower = ua.toLowerCase();
+
+    // Device
+    let device = 'Desktop';
+    if (/mobile|android|iphone|ipad|phone/i.test(lower)) {
+      device = /ipad|tablet/i.test(lower) ? 'Tablet' : 'Mobile';
+    }
+
+    // OS
+    let os = 'Autre';
+    if (/windows/i.test(lower)) os = 'Windows';
+    else if (/android/i.test(lower)) os = 'Android';
+    else if (/iphone|ipad|ios/i.test(lower)) os = 'iOS';
+    else if (/macintosh|mac os x/i.test(lower)) os = 'macOS';
+    else if (/linux/i.test(lower)) os = 'Linux';
+
+    // Browser
+    let browser = 'Autre';
+    if (/chrome/i.test(lower) && !/edg/i.test(lower)) browser = 'Chrome';
+    else if (/safari/i.test(lower) && !/chrome/i.test(lower)) browser = 'Safari';
+    else if (/firefox/i.test(lower)) browser = 'Firefox';
+    else if (/edg/i.test(lower)) browser = 'Edge';
+
+    return { browser, os, device };
+  }
+}

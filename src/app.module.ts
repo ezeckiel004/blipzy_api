@@ -4,6 +4,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { MailModule } from './common/mail/mail.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { LinksModule } from './modules/links/links.module.js';
+import { QrCodesModule } from './modules/qr-codes/qr-codes.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -17,6 +18,7 @@ import { AppService } from './app.service.js';
     MailModule,
     AuthModule,
     LinksModule,
+    QrCodesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

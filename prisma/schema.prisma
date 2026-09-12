@@ -36,6 +36,7 @@ model User {
   workspaces             WorkspaceMember[]
   sessions               Session[]
   links                  Link[]
+  qrCodes                QrCode[]
 
   @@map("users")
 }
@@ -49,6 +50,7 @@ model Workspace {
 
   members     WorkspaceMember[]
   links       Link[]
+  qrCodes     QrCode[]
 
   @@map("workspaces")
 }
@@ -125,4 +127,82 @@ model LinkClick {
   @@index([linkId])
   @@index([createdAt])
   @@map("link_clicks")
+}
+
+enum QrCodeType {
+  URL          // Redirection lien classique
+  TEXT         // Affichage direct d'un texte / message / note
+  WIFI         // Connexion WiFi automatique (WPA/WEP/nopass)
+  VCARD        // Carte de visite de contact complète (vCard 3.0)
+  EMAIL        // Envoi email pré-rempli (mailto)
+  PHONE        // Appel téléphonique instantané (tel)
+  SMS          // Envoi de SMS pré-rempli
+  WHATSAPP     // Démarrage conversation WhatsApp (wa.me)
+}
+
+enum QrDotStyle {
+  SQUARE
+  ROUNDED
+  DOTS
+}
+
+enum QrCornerStyle {
+  SQUARE
+  ROUNDED
+  EXTRA_ROUNDED
+}
+
+model QrCode {
+  id             String         @id @default(uuid())
+  title          String
+  slug           String         @unique
+  type           QrCodeType     @default(URL)
+  // Données structurées selon le type (URL, SSID/pass WiFi, coordonnées vCard, etc.)
+  content        String
+  destinationUrl String?        // URL de redirection finale si dynamique
+  isDynamic      Boolean        @default(true) // Si false, le QR encode directement le payload brut
+  isActive       Boolean        @default(true)
+  scans          Int            @default(0)
+  
+  // Personnalisation graphique poussée
+  foreground     String         @default("#080B12") // Couleur des modules QR
+  background     String         @default("#FFFFFF") // Couleur de fond
+  dotStyle       QrDotStyle     @default(SQUARE)
+  cornerStyle    QrCornerStyle  @default(SQUARE)
+  logoUrl        String?        // Logo au centre (Free: Blipzy, Pro: custom)
+  logoMargin     Int            @default(4)
+  errorCorrection String        @default("M") // L, M, Q, H
+
+  userId         String
+  workspaceId    String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace      Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  analytics      QrScan[]
+
+  @@index([slug])
+  @@index([userId])
+  @@map("qr_codes")
+}
+
+model QrScan {
+  id          String    @id @default(uuid())
+  qrCodeId    String
+  ipAddress   String?
+  userAgent   String?
+  referrer    String?
+  browser     String?
+  os          String?
+  device      String?
+  country     String?
+  city        String?
+  createdAt   DateTime  @default(now())
+
+  qrCode      QrCode    @relation(fields: [qrCodeId], references: [id], onDelete: Cascade)
+
+  @@index([qrCodeId])
+  @@index([createdAt])
+  @@map("qr_scans")
 }
