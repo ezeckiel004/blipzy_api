@@ -98,12 +98,23 @@ export class FormsService {
       where: { userId },
     });
 
+    const rawFields = Array.isArray(dto.fieldsConfig) ? dto.fieldsConfig : [];
+    const sanitizedFields = rawFields.map((f: any, idx: number) => ({
+      id: f?.id || `field-${idx + 1}-${Date.now()}`,
+      label: (f?.label || f?.title || f?.name || f?.question || `Question ${idx + 1}`).trim(),
+      type: f?.type || 'text',
+      required: Boolean(f?.required),
+      placeholder: f?.placeholder ? String(f.placeholder).trim() : '',
+      options: Array.isArray(f?.options) ? f.options.map(String) : undefined,
+      helpText: f?.helpText ? String(f.helpText).trim() : undefined,
+    }));
+
     const form = await this.prisma.form.create({
       data: {
         title: dto.title.trim(),
         description: dto.description?.trim() || null,
         slug,
-        fieldsConfig: dto.fieldsConfig as any,
+        fieldsConfig: sanitizedFields as any,
         submitButtonText: dto.submitButtonText?.trim() || 'Envoyer',
         successMessage: dto.successMessage?.trim() || 'Merci pour votre réponse !',
         redirectUrl: dto.redirectUrl?.trim() || null,
@@ -196,12 +207,26 @@ export class FormsService {
       throw new NotFoundException('Formulaire introuvable.');
     }
 
+    let sanitizedFields = form.fieldsConfig;
+    if (dto.fieldsConfig !== undefined) {
+      const rawFields = Array.isArray(dto.fieldsConfig) ? dto.fieldsConfig : [];
+      sanitizedFields = rawFields.map((f: any, idx: number) => ({
+        id: f?.id || `field-${idx + 1}-${Date.now()}`,
+        label: (f?.label || f?.title || f?.name || f?.question || `Question ${idx + 1}`).trim(),
+        type: f?.type || 'text',
+        required: Boolean(f?.required),
+        placeholder: f?.placeholder ? String(f.placeholder).trim() : '',
+        options: Array.isArray(f?.options) ? f.options.map(String) : undefined,
+        helpText: f?.helpText ? String(f.helpText).trim() : undefined,
+      })) as any;
+    }
+
     return await this.prisma.form.update({
       where: { id },
       data: {
         title: dto.title !== undefined ? dto.title.trim() : form.title,
         description: dto.description !== undefined ? dto.description?.trim() || null : form.description,
-        fieldsConfig: dto.fieldsConfig !== undefined ? (dto.fieldsConfig as any) : form.fieldsConfig,
+        fieldsConfig: sanitizedFields as any,
         submitButtonText: dto.submitButtonText !== undefined ? dto.submitButtonText.trim() : form.submitButtonText,
         successMessage: dto.successMessage !== undefined ? dto.successMessage.trim() : form.successMessage,
         redirectUrl: dto.redirectUrl !== undefined ? dto.redirectUrl?.trim() || null : form.redirectUrl,

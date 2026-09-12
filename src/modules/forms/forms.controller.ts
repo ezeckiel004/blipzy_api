@@ -25,8 +25,16 @@ export class FormsController {
   @UseGuards(JwtAuthGuard)
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async create(@CurrentUser('id') userId: string, @Body() dto: CreateFormDto) {
-    const form = await this.formsService.create(userId, dto);
+  async create(
+    @CurrentUser('id') userId: string,
+    @Body() dto: CreateFormDto,
+    @Req() req: Request,
+  ) {
+    const rawFields = req.body?.fieldsConfig || dto.fieldsConfig;
+    const form = await this.formsService.create(userId, {
+      ...dto,
+      fieldsConfig: rawFields,
+    });
     return {
       message: 'Formulaire créé avec succès !',
       form,
@@ -60,8 +68,14 @@ export class FormsController {
     @CurrentUser('id') userId: string,
     @Param('id') id: string,
     @Body() dto: UpdateFormDto,
+    @Req() req: Request,
   ) {
-    const form = await this.formsService.update(userId, id, dto);
+    const rawFields =
+      req.body?.fieldsConfig !== undefined ? req.body.fieldsConfig : dto.fieldsConfig;
+    const form = await this.formsService.update(userId, id, {
+      ...dto,
+      fieldsConfig: rawFields,
+    });
     return {
       message: 'Formulaire mis à jour avec succès.',
       form,
@@ -111,6 +125,7 @@ export class FormsController {
       userAgent: req.headers['user-agent'],
     };
 
-    return await this.formsService.submit(slug, dto, reqInfo);
+    const submissionData = req.body?.data || dto.data || {};
+    return await this.formsService.submit(slug, { data: submissionData }, reqInfo);
   }
 }

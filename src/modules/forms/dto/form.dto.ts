@@ -5,22 +5,46 @@ import {
   IsOptional,
   IsString,
   Matches,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export interface FormFieldOption {
   label: string;
   value: string;
 }
 
-export interface FormFieldDefinition {
-  id: string;
-  label: string;
-  type: 'text' | 'textarea' | 'email' | 'phone' | 'select' | 'radio' | 'checkbox' | 'file';
+export class FormFieldDto {
+  @IsString()
+  @IsNotEmpty()
+  id!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  label!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  type!: string;
+
+  @IsBoolean()
+  @IsOptional()
   required?: boolean;
+
+  @IsString()
+  @IsOptional()
   placeholder?: string;
-  options?: string[]; // pour select ou radio
+
+  @IsArray()
+  @IsOptional()
+  options?: string[];
+
+  @IsString()
+  @IsOptional()
   helpText?: string;
 }
+
+export type FormFieldDefinition = FormFieldDto;
 
 export class CreateFormDto {
   @IsString({ message: 'Le titre du formulaire est requis' })
@@ -40,7 +64,9 @@ export class CreateFormDto {
 
   @IsArray({ message: 'La configuration des champs doit être un tableau' })
   @IsNotEmpty({ message: 'Au moins un champ est requis dans le formulaire' })
-  fieldsConfig!: FormFieldDefinition[];
+  @ValidateNested({ each: true })
+  @Type(() => FormFieldDto)
+  fieldsConfig!: FormFieldDto[];
 
   @IsString()
   @IsOptional()
@@ -70,7 +96,9 @@ export class UpdateFormDto {
 
   @IsArray()
   @IsOptional()
-  fieldsConfig?: FormFieldDefinition[];
+  @ValidateNested({ each: true })
+  @Type(() => FormFieldDto)
+  fieldsConfig?: FormFieldDto[];
 
   @IsString()
   @IsOptional()
