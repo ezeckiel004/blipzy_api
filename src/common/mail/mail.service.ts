@@ -43,8 +43,7 @@ export class MailService {
       connectionTimeout: 8000, // 8 secondes max de connexion pour ne jamais figer le serveur
       greetingTimeout: 5000,
       socketTimeout: 10000,
-      family: 4, // Forcer IPv4 pour éviter ENETUNREACH sur Render
-    });
+    } as any);
 
     this.logger.log(`📧 Client SMTP initialisé sur ${host}:${port} (${user}) [SSL/TLS: ${secure}, IPv4: true]`);
   }
