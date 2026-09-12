@@ -51,7 +51,10 @@ export class AuthService {
         },
       });
 
-      await this.mailService.sendVerificationCodeEmail(email, verificationCode, dto.name || existing.name || undefined);
+      this.mailService
+        .sendVerificationCodeEmail(email, verificationCode, dto.name || existing.name || undefined)
+        .catch(() => {});
+
       return {
         message: 'Un nouveau code de validation vous a été envoyé par email.',
         email,
@@ -96,8 +99,12 @@ export class AuthService {
       return createdUser;
     });
 
-    // Envoi du code par mail (Gmail SMTP)
-    await this.mailService.sendVerificationCodeEmail(email, verificationCode, dto.name || undefined);
+    // Envoi du code par mail en tâche d'arrière-plan (ne bloque JAMAIS la réponse HTTP)
+    this.mailService
+      .sendVerificationCodeEmail(email, verificationCode, dto.name || undefined)
+      .catch((err) => {
+        console.error(`[AuthService] Échec envoi email à ${email}:`, err?.message || err);
+      });
 
     return {
       message: 'Compte créé avec succès. Veuillez entrer le code de confirmation reçu par email.',
@@ -199,7 +206,9 @@ export class AuthService {
       },
     });
 
-    await this.mailService.sendVerificationCodeEmail(cleanEmail, verificationCode, user.name || undefined);
+    this.mailService
+      .sendVerificationCodeEmail(cleanEmail, verificationCode, user.name || undefined)
+      .catch(() => {});
 
     return { message: 'Un nouveau code vous a été envoyé par email.' };
   }
@@ -235,7 +244,9 @@ export class AuthService {
         },
       });
 
-      await this.mailService.sendVerificationCodeEmail(user.email, verificationCode, user.name || undefined);
+      this.mailService
+        .sendVerificationCodeEmail(user.email, verificationCode, user.name || undefined)
+        .catch(() => {});
 
       throw new ForbiddenException({
         message: "Veuillez valider votre adresse email avant d'accéder au dashboard. Un code à 6 chiffres vient de vous être envoyé.",

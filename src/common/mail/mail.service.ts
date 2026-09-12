@@ -40,9 +40,13 @@ export class MailService {
         user,
         pass,
       },
+      connectionTimeout: 8000, // 8 secondes max de connexion pour ne jamais figer le serveur
+      greetingTimeout: 5000,
+      socketTimeout: 10000,
+      family: 4, // Forcer IPv4 pour éviter ENETUNREACH sur Render
     });
 
-    this.logger.log(`📧 Client SMTP initialisé sur ${host}:${port} (${user})`);
+    this.logger.log(`📧 Client SMTP initialisé sur ${host}:${port} (${user}) [SSL/TLS: ${secure}, IPv4: true]`);
   }
 
   async sendMail(options: SendMailOptions): Promise<boolean> {
