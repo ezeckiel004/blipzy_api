@@ -60,14 +60,21 @@ export class MailService {
       this.configService.get<string>('SMTP_USER') ||
       'noreply@blipzy.com';
 
-    const from = `"${fromName}" <${fromEmail}>`;
+    // 1. Si une clé API Brevo (BREVO_API_KEY) est configurée, on utilise l'API HTTP (port 443, jamais bloqué par Render)
+    const brevoApiKey = this.configService.get<string>('BREVO_API_KEY');
+    if (brevoApiKey) {
+      return await this.sendViaBrevoApi(brevoApiKey, fromName, fromEmail, options);
+    }
 
+    // 2. Sinon, envoi via le transporter SMTP Nodemailer
     if (!this.transporter) {
       this.logger.log(
         `[SIMULATION EMAIL] À : ${options.to} | Sujet : ${options.subject}\nContenu : ${options.text || options.html.replace(/<[^>]*>?/gm, '')}`,
       );
       return true;
     }
+
+    const from = `"${fromName}" <${fromEmail}>`;
 
     try {
       await this.transporter.sendMail({
@@ -82,6 +89,53 @@ export class MailService {
       return true;
     } catch (error) {
       this.logger.error(`❌ Erreur lors de l'envoi de l'email à ${options.to}:`, error);
+      return false;
+    }
+  }
+
+  /**
+   * Envoi ultra-rapide via l'API HTTP REST de Brevo (Port HTTPS 443 - 100% fiable sur Render)
+   */
+  private async sendViaBrevoApi(
+    apiKey: string,
+    fromName: string,
+    fromEmail: string,
+    options: SendMailOptions,
+  ): Promise<boolean> {
+    try {
+      const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'accept': 'application/json',
+          'api-key': apiKey.trim(),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: {
+            name: fromName,
+            email: fromEmail,
+          },
+          to: [
+            {
+              email: options.to,
+            },
+          ],
+          subject: options.subject,
+          htmlContent: options.html,
+          ...(options.text && { textContent: options.text }),
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.text();
+        this.logger.error(`❌ Erreur API Brevo (${response.status}): ${errorData}`);
+        return false;
+      }
+
+      this.logger.log(`✅ [BREVO API] Email envoyé avec succès à ${options.to} via HTTPS`);
+      return true;
+    } catch (error: any) {
+      this.logger.error(`❌ Exception lors de l'appel à l'API Brevo:`, error?.message || error);
       return false;
     }
   }
