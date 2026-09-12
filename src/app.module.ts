@@ -8,6 +8,7 @@ import { QrCodesModule } from './modules/qr-codes/qr-codes.module.js';
 import { FilesModule } from './modules/files/files.module.js';
 import { FormsModule } from './modules/forms/forms.module.js';
 import { AnalyticsModule } from './modules/analytics/analytics.module.js';
+import { WorkspacesModule } from './modules/workspaces/workspaces.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -25,6 +26,7 @@ import { AppService } from './app.service.js';
     FilesModule,
     FormsModule,
     AnalyticsModule,
+    WorkspacesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
