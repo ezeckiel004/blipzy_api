@@ -230,8 +230,16 @@ export class FormsService {
    * Informations publiques d'un formulaire pour les répondants
    */
   async getPublicForm(slug: string) {
-    const form = await this.prisma.form.findUnique({
-      where: { slug },
+    const decodedSlug = decodeURIComponent(slug);
+    const form = await this.prisma.form.findFirst({
+      where: {
+        OR: [
+          { slug },
+          { slug: decodedSlug },
+          { id: slug },
+          { id: decodedSlug },
+        ],
+      },
       include: {
         user: {
           select: {
@@ -242,7 +250,7 @@ export class FormsService {
     });
 
     if (!form) {
-      throw new NotFoundException('Ce formulaire n’existe pas.');
+      throw new NotFoundException('Ce formulaire n’existe pas ou a été supprimé.');
     }
 
     if (!form.isPublished) {
@@ -255,12 +263,24 @@ export class FormsService {
       data: { viewsCount: { increment: 1 } },
     });
 
+    let fieldsConfig = form.fieldsConfig;
+    if (typeof fieldsConfig === 'string') {
+      try {
+        fieldsConfig = JSON.parse(fieldsConfig);
+      } catch {
+        fieldsConfig = [];
+      }
+    }
+    if (!Array.isArray(fieldsConfig)) {
+      fieldsConfig = [];
+    }
+
     return {
       id: form.id,
       title: form.title,
       description: form.description,
       slug: form.slug,
-      fieldsConfig: form.fieldsConfig,
+      fieldsConfig,
       submitButtonText: form.submitButtonText,
       isPublished: form.isPublished,
       creatorName: form.user?.name || 'Blipzy',
@@ -271,8 +291,16 @@ export class FormsService {
    * Soumettre des réponses à un formulaire public
    */
   async submit(slug: string, dto: SubmitFormDto, reqInfo?: { ip?: string; userAgent?: string }) {
-    const form = await this.prisma.form.findUnique({
-      where: { slug },
+    const decodedSlug = decodeURIComponent(slug);
+    const form = await this.prisma.form.findFirst({
+      where: {
+        OR: [
+          { slug },
+          { slug: decodedSlug },
+          { id: slug },
+          { id: decodedSlug },
+        ],
+      },
     });
 
     if (!form) {
@@ -280,14 +308,25 @@ export class FormsService {
     }
 
     if (!form.isPublished) {
-      throw new ForbiddenException('Ce formulaire est fermé.');
+      throw new ForbiddenException('Ce formulaire est fermé et n’accepte plus de réponses.');
     }
 
     // Validation des champs obligatoires
-    const fields = (form.fieldsConfig as unknown as FormFieldDefinition[]) || [];
+    let fields = form.fieldsConfig as unknown as FormFieldDefinition[];
+    if (typeof fields === 'string') {
+      try {
+        fields = JSON.parse(fields);
+      } catch {
+        fields = [];
+      }
+    }
+    if (!Array.isArray(fields)) {
+      fields = [];
+    }
+
     for (const field of fields) {
       if (field.required) {
-        const val = dto.data[field.id];
+        const val = dto.data ? dto.data[field.id] : undefined;
         if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
           throw new BadRequestException(`Le champ « ${field.label} » est obligatoire.`);
         }
@@ -299,7 +338,7 @@ export class FormsService {
       this.prisma.formSubmission.create({
         data: {
           formId: form.id,
-          data: dto.data as any,
+          data: (dto.data || {}) as any,
           ipAddress: reqInfo?.ip || null,
           userAgent: reqInfo?.userAgent || null,
         },
@@ -312,8 +351,8 @@ export class FormsService {
 
     return {
       success: true,
-      message: form.successMessage,
-      redirectUrl: form.redirectUrl,
+      message: form.successMessage || 'Merci pour votre réponse !',
+      redirectUrl: form.redirectUrl || null,
     };
   }
 
