@@ -235,6 +235,30 @@ export class QrCodesService {
     });
   }
 
+  async getPublicInfo(slug: string) {
+    const qr = await this.prisma.qrCode.findUnique({
+      where: { slug },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        type: true,
+        content: true,
+        destinationUrl: true,
+        isDynamic: true,
+        foreground: true,
+        background: true,
+        isActive: true,
+      },
+    });
+
+    if (!qr || !qr.isActive) {
+      throw new NotFoundException('QR Code introuvable ou inactif.');
+    }
+
+    return qr;
+  }
+
   async recordScan(
     slug: string,
     reqInfo: {

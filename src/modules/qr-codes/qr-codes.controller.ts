@@ -96,6 +96,12 @@ export class QrCodesController {
   }
 
   @Public()
+  @Get('public/:slug')
+  async getPublicInfo(@Param('slug') slug: string) {
+    return await this.qrCodesService.getPublicInfo(slug);
+  }
+
+  @Public()
   @Get('scan/:slug')
   async handleScan(
     @Param('slug') slug: string,
@@ -127,6 +133,6 @@ export class QrCodesController {
     }
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://blipzy-ecru.vercel.app';
-    return res.redirect(302, `${frontendUrl}/qr/${slug}`);
+    return res.redirect(302, `${frontendUrl}/qr/view/${slug}`);
   }
 }
