@@ -403,6 +403,7 @@ export class AuthService {
       dto.requestedPlan,
       dto.note,
       dto.paymentMethod,
+      dto.whatsappNumber,
     );
 
     return {

@@ -9,6 +9,7 @@ import { FilesModule } from './modules/files/files.module.js';
 import { FormsModule } from './modules/forms/forms.module.js';
 import { AnalyticsModule } from './modules/analytics/analytics.module.js';
 import { WorkspacesModule } from './modules/workspaces/workspaces.module.js';
+import { AdminModule } from './modules/admin/admin.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -27,6 +28,7 @@ import { AppService } from './app.service.js';
     FormsModule,
     AnalyticsModule,
     WorkspacesModule,
+    AdminModule,
   ],
   controllers: [AppController],
   providers: [AppService],

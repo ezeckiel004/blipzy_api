@@ -58,6 +58,10 @@ export class RequestPlanChangeDto {
   @IsString()
   @IsOptional()
   paymentMethod?: string;
+
+  @IsString()
+  @IsOptional()
+  whatsappNumber?: string;
 }
 
 export class SubmitSupportTicketDto {

@@ -244,6 +244,7 @@ export class MailService {
     requestedPlan: string,
     note?: string,
     paymentMethod?: string,
+    whatsappNumber?: string,
   ) {
     const userName = user.name || 'Utilisateur Blipzy';
     const dateStr = new Date().toLocaleString('fr-FR', { timeZone: 'Africa/Porto-Novo' });
@@ -274,6 +275,15 @@ export class MailService {
                 <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Email :</td>
                 <td style="padding: 12px 16px; color: #38BDF8;"><a href="mailto:${user.email}" style="color: #38BDF8; text-decoration: none;">${user.email}</a></td>
               </tr>
+              ${whatsappNumber ? `
+              <tr style="border-bottom: 1px solid #1B2535;">
+                <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Numéro WhatsApp :</td>
+                <td style="padding: 12px 16px; color: #22C55E; font-weight: 700;">
+                  <a href="https://wa.me/${whatsappNumber.replace(/[^0-9]/g, '')}" style="color: #22C55E; text-decoration: underline;" target="_blank">
+                    ${whatsappNumber} 💬 (Contacter sur WhatsApp)
+                  </a>
+                </td>
+              </tr>` : ''}
               <tr style="border-bottom: 1px solid #1B2535;">
                 <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Plan actuel :</td>
                 <td style="padding: 12px 16px; color: #94A3B8;">${user.currentPlan}</td>
@@ -293,6 +303,11 @@ export class MailService {
                 <td style="padding: 12px 16px; color: #F5F7FA;">${note}</td>
               </tr>` : ''}
               <tr>
+                <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Date :</td>
+                <td style="padding: 12px 16px; color: #94A3B8;">${dateStr}</td>
+              </tr>
+            </tbody>
+          </table>
                 <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Date :</td>
                 <td style="padding: 12px 16px; color: #94A3B8;">${dateStr}</td>
               </tr>
