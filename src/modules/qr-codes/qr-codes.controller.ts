@@ -31,6 +31,7 @@ export class QrCodesController {
     return {
       message: 'QR Code créé avec succès !',
       qr,
+      id: qr.id,
     };
   }
 
@@ -39,60 +40,6 @@ export class QrCodesController {
   async findAll(@CurrentUser('id') userId: string) {
     const qrCodes = await this.qrCodesService.findAll(userId);
     return { qrCodes };
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Get(':id')
-  async findOne(
-    @CurrentUser('id') userId: string,
-    @Param('id') id: string,
-  ) {
-    return await this.qrCodesService.findOneWithAnalytics(userId, id);
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Patch(':id')
-  async update(
-    @CurrentUser('id') userId: string,
-    @Param('id') id: string,
-    @Body() dto: UpdateQrCodeDto,
-  ) {
-    const qr = await this.qrCodesService.update(userId, id, dto);
-    return {
-      message: 'QR Code mis à jour avec succès.',
-      qr,
-    };
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Delete(':id')
-  async delete(
-    @CurrentUser('id') userId: string,
-    @Param('id') id: string,
-  ) {
-    return await this.qrCodesService.delete(userId, id);
-  }
-
-  @Public()
-  @Get(':id/render')
-  async renderImage(
-    @Param('id') id: string,
-    @Query('format') format: 'png' | 'svg' = 'png',
-    @Query('size') size?: string,
-    @Res() res?: Response,
-  ) {
-    const parsedSize = size ? parseInt(size, 10) : 512;
-    const image = await this.qrCodesService.renderImage(id, format, { size: parsedSize });
-
-    if (format === 'svg') {
-      res?.setHeader('Content-Type', 'image/svg+xml');
-      res?.setHeader('Content-Disposition', `inline; filename="qrcode-${id}.svg"`);
-      return res?.send(image);
-    }
-
-    res?.setHeader('Content-Type', 'image/png');
-    res?.setHeader('Content-Disposition', `inline; filename="qrcode-${id}.png"`);
-    return res?.send(image);
   }
 
   @Public()
@@ -134,5 +81,59 @@ export class QrCodesController {
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://blipzy-ecru.vercel.app';
     return res.redirect(302, `${frontendUrl}/qr/view/${slug}`);
+  }
+
+  @Public()
+  @Get(':id/render')
+  async renderImage(
+    @Param('id') id: string,
+    @Query('format') format: 'png' | 'svg' = 'png',
+    @Query('size') size?: string,
+    @Res() res?: Response,
+  ) {
+    const parsedSize = size ? parseInt(size, 10) : 512;
+    const image = await this.qrCodesService.renderImage(id, format, { size: parsedSize });
+
+    if (format === 'svg') {
+      res?.setHeader('Content-Type', 'image/svg+xml');
+      res?.setHeader('Content-Disposition', `inline; filename="qrcode-${id}.svg"`);
+      return res?.send(image);
+    }
+
+    res?.setHeader('Content-Type', 'image/png');
+    res?.setHeader('Content-Disposition', `inline; filename="qrcode-${id}.png"`);
+    return res?.send(image);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get(':id')
+  async findOne(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+  ) {
+    return await this.qrCodesService.findOneWithAnalytics(userId, id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch(':id')
+  async update(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateQrCodeDto,
+  ) {
+    const qr = await this.qrCodesService.update(userId, id, dto);
+    return {
+      message: 'QR Code mis à jour avec succès.',
+      qr,
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete(':id')
+  async delete(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+  ) {
+    return await this.qrCodesService.delete(userId, id);
   }
 }
