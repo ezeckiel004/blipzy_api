@@ -211,7 +211,7 @@ export class QrCodesService {
       : 'M') as QRCode.QRCodeErrorCorrectionLevel;
 
     if (format === 'svg') {
-      return await QRCode.toString(payload, {
+      let svg = await QRCode.toString(payload, {
         type: 'svg',
         margin: 2,
         width: size,
@@ -221,6 +221,23 @@ export class QrCodesService {
           light: qr.background || '#FFFFFF',
         },
       });
+
+      if (qr.logoUrl) {
+        const logoSize = Math.round(size * 0.22);
+        const center = size / 2;
+        const logoX = center - logoSize / 2;
+        const logoY = center - logoSize / 2;
+        const pad = 4;
+        const overlay = `
+<g id="blipzy-qr-logo">
+  <rect x="${logoX - pad}" y="${logoY - pad}" width="${logoSize + pad * 2}" height="${logoSize + pad * 2}" rx="8" fill="${qr.background || '#FFFFFF'}" />
+  <image href="${qr.logoUrl}" x="${logoX}" y="${logoY}" width="${logoSize}" height="${logoSize}" preserveAspectRatio="xMidYMid meet" />
+</g>
+</svg>`;
+        svg = svg.replace('</svg>', overlay);
+      }
+
+      return svg;
     }
 
     return await QRCode.toBuffer(payload, {
