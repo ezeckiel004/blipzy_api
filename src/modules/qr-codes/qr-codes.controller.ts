@@ -75,11 +75,16 @@ export class QrCodesController {
       return res.status(404).send('QR Code introuvable ou désactivé.');
     }
 
-    if (result.destinationUrl) {
-      return res.redirect(302, result.destinationUrl);
+    const frontendUrl = process.env.FRONTEND_URL || 'https://blipzy-ecru.vercel.app';
+
+    if (result.type === 'URL' && result.destinationUrl) {
+      let dest = result.destinationUrl.trim();
+      if (!/^https?:\/\//i.test(dest)) {
+        dest = `https://${dest}`;
+      }
+      return res.redirect(302, dest);
     }
 
-    const frontendUrl = process.env.FRONTEND_URL || 'https://blipzy-ecru.vercel.app';
     return res.redirect(302, `${frontendUrl}/qr/view/${slug}`);
   }
 

@@ -265,7 +265,9 @@ export class QrCodesService {
         isDynamic: true,
         foreground: true,
         background: true,
+        logoUrl: true,
         isActive: true,
+        createdAt: true,
       },
     });
 
@@ -326,8 +328,8 @@ export class QrCodesService {
     content: string;
   }): string {
     if (qr.isDynamic) {
-      const apiUrl = process.env.API_URL || 'https://blipzy-api.onrender.com';
-      return `${apiUrl}/api/v1/qr-codes/scan/${qr.slug}`;
+      const frontendUrl = process.env.FRONTEND_URL || 'https://blipzy-ecru.vercel.app';
+      return `${frontendUrl}/qr/${qr.slug}`;
     }
     return qr.content;
   }
