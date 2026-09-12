@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
+import * as dns from 'node:dns';
 
 export interface SendMailOptions {
   to: string;
@@ -40,9 +41,13 @@ export class MailService {
         user,
         pass,
       },
-      connectionTimeout: 8000, // 8 secondes max de connexion pour ne jamais figer le serveur
+      connectionTimeout: 10000,
       greetingTimeout: 5000,
-      socketTimeout: 10000,
+      socketTimeout: 15000,
+      // Force la résolution DNS en IPv4 pour empêcher l'erreur ENETUNREACH de Render
+      lookup: (hostname: string, _options: any, callback: any) => {
+        dns.lookup(hostname, { family: 4 }, callback);
+      },
     } as any);
 
     this.logger.log(`📧 Client SMTP initialisé sur ${host}:${port} (${user}) [SSL/TLS: ${secure}, IPv4: true]`);
