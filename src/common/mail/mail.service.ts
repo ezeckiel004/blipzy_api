@@ -170,6 +170,9 @@ export class MailService {
       </div>
     `;
 
+    // Toujours afficher le code dans les logs serveur (Render Logs) pour ne jamais bloquer l'administrateur/développeur
+    this.logger.log(`🔑 [CODE VÉRIFICATION] Email: ${to} | Code: ${code} (Valide 15 min)`);
+
     return this.sendMail({
       to,
       subject: `${code} est votre code de confirmation Blipzy ⚡`,
