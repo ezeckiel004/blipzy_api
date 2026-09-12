@@ -144,12 +144,15 @@ enum QrDotStyle {
   SQUARE
   ROUNDED
   DOTS
+  CLASSY
+  EXTRA_ROUNDED
 }
 
 enum QrCornerStyle {
   SQUARE
   ROUNDED
   EXTRA_ROUNDED
+  DOT
 }
 
 model QrCode {
