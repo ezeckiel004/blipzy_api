@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as QRCode from 'qrcode';
+import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateQrCodeDto, UpdateQrCodeDto } from './dto/qr-code.dto.js';
 import { QrCodeType } from '@prisma/client';
@@ -59,6 +60,11 @@ export class QrCodesService {
       where: { userId },
     });
 
+    let passwordHash: string | null = null;
+    if (dto.type !== QrCodeType.URL && dto.password?.trim()) {
+      passwordHash = await bcrypt.hash(dto.password.trim(), 10);
+    }
+
     return await this.prisma.qrCode.create({
       data: {
         title: dto.title.trim(),
@@ -67,6 +73,7 @@ export class QrCodesService {
         content: dto.content.trim(),
         destinationUrl,
         isDynamic: dto.isDynamic ?? true,
+        passwordHash,
         foreground: dto.foreground || '#080B12',
         background: dto.background || '#FFFFFF',
         dotStyle: dto.dotStyle || 'SQUARE',
@@ -79,7 +86,7 @@ export class QrCodesService {
     });
   }
   async findAll(userId: string) {
-    return await this.prisma.qrCode.findMany({
+    const qrCodes = await this.prisma.qrCode.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
       include: {
@@ -87,6 +94,14 @@ export class QrCodesService {
           select: { analytics: true },
         },
       },
+    });
+
+    return qrCodes.map((qr) => {
+      const { passwordHash, ...rest } = qr;
+      return {
+        ...rest,
+        hasPassword: Boolean(passwordHash),
+      };
     });
   }
 
@@ -105,6 +120,7 @@ export class QrCodesService {
       throw new NotFoundException('QR code introuvable.');
     }
 
+    const { passwordHash, ...qrSafe } = qr;
     const totalScans = qr.scans;
     const scansByDate: Record<string, number> = {};
     const devicesCount: Record<string, number> = {};
@@ -135,7 +151,10 @@ export class QrCodesService {
         .sort((a, b) => b.count - a.count);
 
     return {
-      qr,
+      qr: {
+        ...qrSafe,
+        hasPassword: Boolean(passwordHash),
+      },
       stats: {
         totalScans,
         scansOverTime: Object.entries(scansByDate).map(([date, count]) => ({
@@ -159,7 +178,16 @@ export class QrCodesService {
       throw new NotFoundException('QR code introuvable.');
     }
 
-    return await this.prisma.qrCode.update({
+    let passwordHashUpdate: string | null | undefined = undefined;
+    if (dto.password !== undefined) {
+      if (qr.type !== QrCodeType.URL && dto.password?.trim()) {
+        passwordHashUpdate = await bcrypt.hash(dto.password.trim(), 10);
+      } else {
+        passwordHashUpdate = null;
+      }
+    }
+
+    const updated = await this.prisma.qrCode.update({
       where: { id },
       data: {
         ...(dto.title !== undefined && { title: dto.title.trim() }),
@@ -172,8 +200,15 @@ export class QrCodesService {
         ...(dto.cornerStyle !== undefined && { cornerStyle: dto.cornerStyle }),
         ...(dto.logoUrl !== undefined && { logoUrl: dto.logoUrl }),
         ...(dto.errorCorrection !== undefined && { errorCorrection: dto.errorCorrection }),
+        ...(passwordHashUpdate !== undefined && { passwordHash: passwordHashUpdate }),
       },
     });
+
+    const { passwordHash, ...safeUpdated } = updated;
+    return {
+      ...safeUpdated,
+      hasPassword: Boolean(passwordHash),
+    };
   }
 
   async delete(userId: string, id: string) {
@@ -268,6 +303,7 @@ export class QrCodesService {
         logoUrl: true,
         isActive: true,
         createdAt: true,
+        passwordHash: true,
       },
     });
 
@@ -275,7 +311,81 @@ export class QrCodesService {
       throw new NotFoundException('QR Code introuvable ou inactif.');
     }
 
-    return qr;
+    const isProtected = Boolean(qr.passwordHash && qr.type !== QrCodeType.URL);
+
+    if (isProtected) {
+      return {
+        id: qr.id,
+        title: qr.title,
+        slug: qr.slug,
+        type: qr.type,
+        isProtected: true,
+        hasPassword: true,
+        foreground: qr.foreground,
+        background: qr.background,
+        logoUrl: qr.logoUrl,
+        createdAt: qr.createdAt,
+        content: '',
+        destinationUrl: null,
+      };
+    }
+
+    const { passwordHash, ...qrSafe } = qr;
+    return {
+      ...qrSafe,
+      isProtected: false,
+      hasPassword: false,
+    };
+  }
+
+  async verifyPassword(slug: string, password?: string) {
+    const qr = await this.prisma.qrCode.findUnique({
+      where: { slug },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        type: true,
+        content: true,
+        destinationUrl: true,
+        isDynamic: true,
+        foreground: true,
+        background: true,
+        logoUrl: true,
+        isActive: true,
+        createdAt: true,
+        passwordHash: true,
+      },
+    });
+
+    if (!qr || !qr.isActive) {
+      throw new NotFoundException('QR Code introuvable ou inactif.');
+    }
+
+    if (!qr.passwordHash || qr.type === QrCodeType.URL) {
+      const { passwordHash, ...qrSafe } = qr;
+      return {
+        ...qrSafe,
+        isProtected: false,
+        hasPassword: false,
+      };
+    }
+
+    if (!password) {
+      throw new BadRequestException('Veuillez renseigner le mot de passe.');
+    }
+
+    const isMatch = await bcrypt.compare(password, qr.passwordHash);
+    if (!isMatch) {
+      throw new ForbiddenException('Mot de passe incorrect.');
+    }
+
+    const { passwordHash, ...qrSafe } = qr;
+    return {
+      ...qrSafe,
+      isProtected: false,
+      hasPassword: true,
+    };
   }
 
   async recordScan(

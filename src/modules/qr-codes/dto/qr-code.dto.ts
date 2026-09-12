@@ -1,4 +1,4 @@
-import {
+ï»¿import {
   IsBoolean,
   IsEnum,
   IsNotEmpty,
@@ -10,7 +10,7 @@ import { QrCodeType, QrDotStyle, QrCornerStyle } from '@prisma/client';
 
 export class CreateQrCodeDto {
   @IsString({ message: 'Le titre est requis' })
-  @IsNotEmpty({ message: 'Le titre ne peut pas être vide' })
+  @IsNotEmpty({ message: 'Le titre ne peut pas etre vide' })
   title!: string;
 
   @IsEnum(QrCodeType, { message: 'Type de QR code non valide' })
@@ -18,7 +18,7 @@ export class CreateQrCodeDto {
   type?: QrCodeType = QrCodeType.URL;
 
   @IsString({ message: 'Le contenu brut ou la configuration est requise' })
-  @IsNotEmpty({ message: 'Le contenu ne peut pas être vide' })
+  @IsNotEmpty({ message: 'Le contenu ne peut pas etre vide' })
   content!: string;
 
   @IsString()
@@ -59,6 +59,10 @@ export class CreateQrCodeDto {
   @IsString()
   @IsOptional()
   errorCorrection?: string = 'M';
+
+  @IsString()
+  @IsOptional()
+  password?: string;
 }
 
 export class UpdateQrCodeDto {
@@ -101,4 +105,14 @@ export class UpdateQrCodeDto {
   @IsString()
   @IsOptional()
   errorCorrection?: string;
+
+  @IsString()
+  @IsOptional()
+  password?: string;
+}
+
+export class VerifyQrPasswordDto {
+  @IsString({ message: 'Le mot de passe est requis' })
+  @IsNotEmpty({ message: 'Le mot de passe ne peut pas etre vide' })
+  password!: string;
 }

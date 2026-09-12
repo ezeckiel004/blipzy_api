@@ -166,6 +166,7 @@ model QrCode {
   isDynamic      Boolean        @default(true) // Si false, le QR encode directement le payload brut
   isActive       Boolean        @default(true)
   scans          Int            @default(0)
+  passwordHash   String?
   
   // Personnalisation graphique poussée
   foreground     String         @default("#080B12") // Couleur des modules QR

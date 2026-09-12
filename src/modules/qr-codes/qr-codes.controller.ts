@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { QrCodesService } from './qr-codes.service.js';
-import { CreateQrCodeDto, UpdateQrCodeDto } from './dto/qr-code.dto.js';
+import { CreateQrCodeDto, UpdateQrCodeDto, VerifyQrPasswordDto } from './dto/qr-code.dto.js';
 import { CurrentUser, Public } from '../../common/decorators/auth.decorator.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 
@@ -46,6 +46,16 @@ export class QrCodesController {
   @Get('public/:slug')
   async getPublicInfo(@Param('slug') slug: string) {
     return await this.qrCodesService.getPublicInfo(slug);
+  }
+
+  @Public()
+  @Post('public/:slug/verify-password')
+  @HttpCode(HttpStatus.OK)
+  async verifyPassword(
+    @Param('slug') slug: string,
+    @Body() dto: VerifyQrPasswordDto,
+  ) {
+    return await this.qrCodesService.verifyPassword(slug, dto.password);
   }
 
   @Public()
