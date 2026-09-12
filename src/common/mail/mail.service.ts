@@ -308,11 +308,6 @@ export class MailService {
               </tr>
             </tbody>
           </table>
-                <td style="padding: 12px 16px; color: #64748B; font-weight: 600;">Date :</td>
-                <td style="padding: 12px 16px; color: #94A3B8;">${dateStr}</td>
-              </tr>
-            </tbody>
-          </table>
 
           <div style="background-color: #151C2B; border: 1px solid #263247; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
             <p style="color: #94A3B8; font-size: 12px; margin: 0; line-height: 1.6;">
