@@ -61,7 +61,7 @@ export class QrCodesService {
     });
 
     let passwordHash: string | null = null;
-    if (dto.type !== QrCodeType.URL && dto.password?.trim()) {
+    if (dto.password?.trim()) {
       passwordHash = await bcrypt.hash(dto.password.trim(), 10);
     }
 
@@ -180,7 +180,7 @@ export class QrCodesService {
 
     let passwordHashUpdate: string | null | undefined = undefined;
     if (dto.password !== undefined) {
-      if (qr.type !== QrCodeType.URL && dto.password?.trim()) {
+      if (dto.password?.trim()) {
         passwordHashUpdate = await bcrypt.hash(dto.password.trim(), 10);
       } else {
         passwordHashUpdate = null;
@@ -311,7 +311,7 @@ export class QrCodesService {
       throw new NotFoundException('QR Code introuvable ou inactif.');
     }
 
-    const isProtected = Boolean(qr.passwordHash && qr.type !== QrCodeType.URL);
+    const isProtected = Boolean(qr.passwordHash);
 
     if (isProtected) {
       return {
@@ -362,7 +362,7 @@ export class QrCodesService {
       throw new NotFoundException('QR Code introuvable ou inactif.');
     }
 
-    if (!qr.passwordHash || qr.type === QrCodeType.URL) {
+    if (!qr.passwordHash) {
       const { passwordHash, ...qrSafe } = qr;
       return {
         ...qrSafe,
@@ -428,6 +428,7 @@ export class QrCodesService {
       destinationUrl: qr.destinationUrl,
       type: qr.type,
       content: qr.content,
+      hasPassword: Boolean(qr.passwordHash),
     };
   }
 

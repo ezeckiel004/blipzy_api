@@ -87,7 +87,7 @@ export class QrCodesController {
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://blipzy-ecru.vercel.app';
 
-    if (result.type === 'URL' && result.destinationUrl) {
+    if (result.type === 'URL' && result.destinationUrl && !result.hasPassword) {
       let dest = result.destinationUrl.trim();
       if (!/^https?:\/\//i.test(dest)) {
         dest = `https://${dest}`;
