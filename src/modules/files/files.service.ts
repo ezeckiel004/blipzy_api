@@ -7,31 +7,47 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import * as path from 'path';
+import type { Response } from 'express';
+import { ZipArchive } from 'archiver';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { R2StorageService } from './storage/r2-storage.service.js';
-import { UpdateFileDto, UploadedFilePayload, UploadFileDto } from './dto/file.dto.js';
+import {
+  UpdateAlbumDto,
+  UpdateFileDto,
+  UploadAlbumDto,
+  UploadedFilePayload,
+  UploadFileDto,
+} from './dto/file.dto.js';
 
 export interface PlanFileLimits {
   maxFiles: number;
   maxFileSize: number; // in bytes
   maxRetentionDays: number;
+  maxAlbumFiles: number;
+  maxAlbumTotalSize: number; // in bytes
 }
 
 const PLAN_LIMITS: Record<string, PlanFileLimits> = {
   FREE: {
-    maxFiles: 5,
+    maxFiles: 10,
     maxFileSize: 25 * 1024 * 1024, // 25 MB
     maxRetentionDays: 7,
+    maxAlbumFiles: 15,
+    maxAlbumTotalSize: 50 * 1024 * 1024, // 50 MB
   },
   STARTER: {
     maxFiles: 50,
     maxFileSize: 100 * 1024 * 1024, // 100 MB
     maxRetentionDays: 30,
+    maxAlbumFiles: 60,
+    maxAlbumTotalSize: 250 * 1024 * 1024, // 250 MB
   },
   PRO: {
     maxFiles: 200,
     maxFileSize: 500 * 1024 * 1024, // 500 MB
     maxRetentionDays: 90,
+    maxAlbumFiles: 250,
+    maxAlbumTotalSize: 1024 * 1024 * 1024, // 1 Go
   },
 };
 
@@ -60,7 +76,7 @@ export class FilesService {
       where: { id: userId },
       include: {
         _count: {
-          select: { sharedFiles: true },
+          select: { sharedFiles: true, sharedAlbums: true },
         },
       },
     });
@@ -70,16 +86,25 @@ export class FilesService {
     }
 
     const limits = user.role === 'ADMIN'
-      ? { maxFiles: 99999, maxFileSize: 1024 * 1024 * 1024, maxRetentionDays: 365 }
+      ? {
+          maxFiles: 99999,
+          maxFileSize: 1024 * 1024 * 1024,
+          maxRetentionDays: 365,
+          maxAlbumFiles: 9999,
+          maxAlbumTotalSize: 5 * 1024 * 1024 * 1024,
+        }
       : (PLAN_LIMITS[user.plan] || PLAN_LIMITS.FREE);
 
     return {
       plan: user.plan,
       role: user.role,
       usedFiles: user._count.sharedFiles,
+      usedAlbums: user._count.sharedAlbums,
       maxFiles: limits.maxFiles,
       maxFileSizeMb: Math.round(limits.maxFileSize / (1024 * 1024)),
       maxRetentionDays: limits.maxRetentionDays,
+      maxAlbumFiles: limits.maxAlbumFiles,
+      maxAlbumTotalSizeMb: Math.round(limits.maxAlbumTotalSize / (1024 * 1024)),
     };
   }
 
@@ -184,25 +209,197 @@ export class FilesService {
   }
 
   /**
-   * Lister tous les fichiers partagés de l'utilisateur
+   * Upload et création d'un album / pack d'événements multi-fichiers
    */
-  async findAll(userId: string) {
-    const files = await this.prisma.sharedFile.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
+  async uploadAlbum(userId: string, files: UploadedFilePayload[], dto: UploadAlbumDto) {
+    if (!files || files.length === 0) {
+      throw new BadRequestException('Veuillez sélectionner au moins un fichier pour cet album.');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
       include: {
         _count: {
-          select: { downloads: true },
+          select: { sharedAlbums: true, sharedFiles: true },
         },
       },
     });
 
-    return files.map((f) => ({
+    if (!user) {
+      throw new NotFoundException('Utilisateur introuvable.');
+    }
+
+    const limits = user.role === 'ADMIN'
+      ? {
+          maxFiles: 99999,
+          maxFileSize: 1024 * 1024 * 1024,
+          maxRetentionDays: 365,
+          maxAlbumFiles: 9999,
+          maxAlbumTotalSize: 5 * 1024 * 1024 * 1024,
+        }
+      : (PLAN_LIMITS[user.plan] || PLAN_LIMITS.FREE);
+
+    if (files.length > limits.maxAlbumFiles) {
+      throw new BadRequestException(
+        `Cet album contient ${files.length} fichiers. La limite autorisée pour votre forfait ${user.plan} est de ${limits.maxAlbumFiles} fichiers par album.`,
+      );
+    }
+
+    const totalSize = files.reduce((acc, f) => acc + (f.size || 0), 0);
+    if (totalSize > limits.maxAlbumTotalSize) {
+      const maxMb = Math.round(limits.maxAlbumTotalSize / (1024 * 1024));
+      const actualMb = (totalSize / (1024 * 1024)).toFixed(1);
+      throw new BadRequestException(
+        `Le volume total de cet album (${actualMb} Mo) dépasse la limite autorisée (${maxMb} Mo) pour votre plan ${user.plan}.`,
+      );
+    }
+
+    let retentionDays = limits.maxRetentionDays;
+    if (dto.expiresInDays && dto.expiresInDays > 0) {
+      retentionDays = Math.min(dto.expiresInDays, limits.maxRetentionDays);
+    }
+    const expiresAt = new Date(Date.now() + retentionDays * 24 * 60 * 60 * 1000);
+
+    let slug = dto.slug?.trim();
+    if (slug) {
+      const existingFile = await this.prisma.sharedFile.findUnique({ where: { slug } });
+      const existingAlbum = await this.prisma.sharedAlbum.findUnique({ where: { slug } });
+      if (existingFile || existingAlbum) {
+        throw new ConflictException(`Le lien personnalisé « ${slug} » est déjà utilisé.`);
+      }
+    } else {
+      slug = await this.generateUniqueSlug();
+    }
+
+    let passwordHash: string | null = null;
+    if (dto.password && dto.password.trim().length > 0) {
+      passwordHash = await bcrypt.hash(dto.password.trim(), 10);
+    }
+
+    const workspaceMember = await this.prisma.workspaceMember.findFirst({
+      where: { userId },
+    });
+
+    const album = await this.prisma.sharedAlbum.create({
+      data: {
+        title: dto.title.trim(),
+        description: dto.description?.trim() || null,
+        slug,
+        passwordHash,
+        expiresAt,
+        maxDownloads: dto.maxDownloads || null,
+        userId,
+        workspaceId: workspaceMember?.workspaceId || null,
+      },
+    });
+
+    const createdFiles = [];
+    for (const file of files) {
+      const originalName = Buffer.from(file.originalname, 'latin1').toString('utf8');
+      const ext = path.extname(originalName).replace('.', '').toLowerCase() || 'bin';
+      const fileSlug = await this.generateUniqueSlug();
+      const storageKey = `files/${userId}/albums/${album.id}/${fileSlug}-${Date.now()}.${ext}`;
+
+      const uploadResult = await this.r2Storage.uploadFile(storageKey, file.buffer, file.mimetype);
+
+      const sf = await this.prisma.sharedFile.create({
+        data: {
+          title: originalName.replace(/\.[^/.]+$/, ''),
+          originalName,
+          slug: fileSlug,
+          fileKey: uploadResult.key,
+          fileUrl: uploadResult.publicUrl || null,
+          fileSize: BigInt(file.size),
+          mimeType: file.mimetype || 'application/octet-stream',
+          extension: ext,
+          passwordHash: null,
+          expiresAt,
+          maxDownloads: null,
+          userId,
+          workspaceId: workspaceMember?.workspaceId || null,
+          albumId: album.id,
+        },
+      });
+
+      createdFiles.push(this.formatFile(sf));
+    }
+
+    return {
+      id: album.id,
+      title: album.title,
+      description: album.description,
+      slug: album.slug,
+      hasPassword: !!album.passwordHash,
+      expiresAt: album.expiresAt,
+      maxDownloads: album.maxDownloads,
+      downloadsCount: album.downloadsCount,
+      viewsCount: album.viewsCount,
+      isActive: album.isActive,
+      createdAt: album.createdAt,
+      updatedAt: album.updatedAt,
+      filesCount: createdFiles.length,
+      totalSize,
+      files: createdFiles,
+    };
+  }
+
+  /**
+   * Lister tous les fichiers et albums partagés de l'utilisateur
+   */
+  async findAll(userId: string) {
+    const [files, albums] = await Promise.all([
+      this.prisma.sharedFile.findMany({
+        where: { userId, albumId: null },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          _count: {
+            select: { downloads: true },
+          },
+        },
+      }),
+      this.prisma.sharedAlbum.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          files: true,
+          _count: {
+            select: { downloads: true },
+          },
+        },
+      }),
+    ]);
+
+    const formattedFiles = files.map((f) => ({
       ...this.formatFile(f),
       hasPassword: !!f.passwordHash,
       isExpired: f.expiresAt ? new Date(f.expiresAt) < new Date() : false,
       isLimitReached: f.maxDownloads ? f.downloadsCount >= f.maxDownloads : false,
     }));
+
+    const formattedAlbums = albums.map((a) => ({
+      id: a.id,
+      title: a.title,
+      description: a.description,
+      slug: a.slug,
+      hasPassword: !!a.passwordHash,
+      expiresAt: a.expiresAt,
+      maxDownloads: a.maxDownloads,
+      downloadsCount: a.downloadsCount,
+      viewsCount: a.viewsCount,
+      isActive: a.isActive,
+      isExpired: a.expiresAt ? new Date(a.expiresAt) < new Date() : false,
+      isLimitReached: a.maxDownloads ? a.downloadsCount >= a.maxDownloads : false,
+      createdAt: a.createdAt,
+      updatedAt: a.updatedAt,
+      filesCount: a.files.length,
+      totalSize: a.files.reduce((acc, f) => acc + Number(f.fileSize), 0),
+      files: a.files.map((f) => this.formatFile(f)),
+    }));
+
+    return {
+      files: formattedFiles,
+      albums: formattedAlbums,
+    };
   }
 
   /**
@@ -334,6 +531,73 @@ export class FilesService {
   }
 
   /**
+   * Détails d'un album pour le propriétaire avec ses fichiers et statistiques
+   */
+  async getAlbum(userId: string, id: string) {
+    const album = await this.prisma.sharedAlbum.findFirst({
+      where: { id, userId },
+      include: {
+        files: {
+          orderBy: { createdAt: 'asc' },
+        },
+        downloads: {
+          orderBy: { createdAt: 'desc' },
+          take: 100,
+        },
+      },
+    });
+
+    if (!album) {
+      throw new NotFoundException('Album introuvable.');
+    }
+
+    return {
+      id: album.id,
+      title: album.title,
+      description: album.description,
+      slug: album.slug,
+      hasPassword: !!album.passwordHash,
+      expiresAt: album.expiresAt,
+      maxDownloads: album.maxDownloads,
+      downloadsCount: album.downloadsCount,
+      viewsCount: album.viewsCount,
+      isActive: album.isActive,
+      isExpired: album.expiresAt ? new Date(album.expiresAt) < new Date() : false,
+      isLimitReached: album.maxDownloads ? album.downloadsCount >= album.maxDownloads : false,
+      createdAt: album.createdAt,
+      updatedAt: album.updatedAt,
+      totalFiles: album.files.length,
+      totalSize: album.files.reduce((acc, f) => acc + Number(f.fileSize), 0),
+      files: album.files.map((f) => this.formatFile(f)),
+      downloads: album.downloads,
+    };
+  }
+
+  /**
+   * Suppression d'un album et de tous ses fichiers
+   */
+  async deleteAlbum(userId: string, id: string) {
+    const album = await this.prisma.sharedAlbum.findFirst({
+      where: { id, userId },
+      include: { files: true },
+    });
+
+    if (!album) {
+      throw new NotFoundException('Album introuvable.');
+    }
+
+    for (const f of album.files) {
+      await this.r2Storage.deleteFile(f.fileKey).catch(() => {});
+    }
+
+    await this.prisma.sharedAlbum.delete({
+      where: { id },
+    });
+
+    return { message: 'Album et ses fichiers supprimés avec succès.' };
+  }
+
+  /**
    * Suppression d'un fichier et de son stockage R2
    */
   async delete(userId: string, id: string) {
@@ -357,9 +621,11 @@ export class FilesService {
   }
 
   /**
-   * Informations publiques du fichier (pour la landing page de téléchargement)
+   * Informations publiques pour la page de partage /f/[slug]
+   * Détecte automatiquement s'il s'agit d'un fichier unique ou d'un album multi-fichiers.
    */
   async getPublicInfo(slug: string) {
+    // 1. Chercher d'abord si le slug correspond à un fichier unique
     const file = await this.prisma.sharedFile.findUnique({
       where: { slug },
       include: {
@@ -368,79 +634,167 @@ export class FilesService {
             name: true,
           },
         },
+        album: {
+          select: {
+            id: true,
+            title: true,
+            slug: true,
+            passwordHash: true,
+            expiresAt: true,
+          },
+        },
       },
     });
 
-    if (!file || !file.isActive) {
-      throw new NotFoundException('Ce fichier est introuvable ou a été désactivé par son propriétaire.');
+    if (file && file.isActive) {
+      const effectiveExpiresAt = file.expiresAt || file.album?.expiresAt;
+      const isExpired = effectiveExpiresAt ? new Date(effectiveExpiresAt) < new Date() : false;
+      const isLimitReached = file.maxDownloads ? file.downloadsCount >= file.maxDownloads : false;
+
+      // Incrémenter les vues
+      await this.prisma.sharedFile.update({
+        where: { id: file.id },
+        data: { viewsCount: { increment: 1 } },
+      });
+
+      return {
+        type: 'file' as const,
+        id: file.id,
+        title: file.title,
+        originalName: file.originalName,
+        slug: file.slug,
+        fileSize: Number(file.fileSize),
+        mimeType: file.mimeType,
+        extension: file.extension,
+        hasPassword: !!(file.passwordHash || file.album?.passwordHash),
+        expiresAt: effectiveExpiresAt,
+        maxDownloads: file.maxDownloads,
+        downloadsCount: file.downloadsCount,
+        viewsCount: file.viewsCount + 1,
+        isExpired,
+        isLimitReached,
+        ownerName: file.user?.name || 'Utilisateur Blipzy',
+        createdAt: file.createdAt,
+        album: file.album ? { id: file.album.id, title: file.album.title, slug: file.album.slug } : null,
+      };
     }
 
-    const isExpired = file.expiresAt ? new Date(file.expiresAt) < new Date() : false;
-    const isLimitReached = file.maxDownloads ? file.downloadsCount >= file.maxDownloads : false;
-
-    // Incrémenter les vues
-    await this.prisma.sharedFile.update({
-      where: { id: file.id },
-      data: { viewsCount: { increment: 1 } },
+    // 2. Chercher si le slug correspond à un album multi-fichiers
+    const album = await this.prisma.sharedAlbum.findUnique({
+      where: { slug },
+      include: {
+        user: {
+          select: {
+            name: true,
+          },
+        },
+        files: {
+          where: { isActive: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
     });
 
-    return {
-      title: file.title,
-      originalName: file.originalName,
-      slug: file.slug,
-      fileSize: Number(file.fileSize),
-      mimeType: file.mimeType,
-      extension: file.extension,
-      hasPassword: !!file.passwordHash,
-      expiresAt: file.expiresAt,
-      maxDownloads: file.maxDownloads,
-      downloadsCount: file.downloadsCount,
-      viewsCount: file.viewsCount + 1,
-      isExpired,
-      isLimitReached,
-      ownerName: file.user?.name || 'Utilisateur Blipzy',
-      createdAt: file.createdAt,
-    };
+    if (album && album.isActive) {
+      const isExpired = album.expiresAt ? new Date(album.expiresAt) < new Date() : false;
+      const isLimitReached = album.maxDownloads ? album.downloadsCount >= album.maxDownloads : false;
+
+      // Incrémenter les vues de l'album
+      await this.prisma.sharedAlbum.update({
+        where: { id: album.id },
+        data: { viewsCount: { increment: 1 } },
+      });
+
+      const totalSize = album.files.reduce((acc, f) => acc + Number(f.fileSize), 0);
+
+      return {
+        type: 'album' as const,
+        id: album.id,
+        title: album.title,
+        description: album.description,
+        slug: album.slug,
+        hasPassword: !!album.passwordHash,
+        expiresAt: album.expiresAt,
+        maxDownloads: album.maxDownloads,
+        downloadsCount: album.downloadsCount,
+        viewsCount: album.viewsCount + 1,
+        isExpired,
+        isLimitReached,
+        ownerName: album.user?.name || 'Utilisateur Blipzy',
+        createdAt: album.createdAt,
+        totalFiles: album.files.length,
+        totalSize,
+        files: album.files.map((f) => ({
+          id: f.id,
+          title: f.title,
+          originalName: f.originalName,
+          slug: f.slug,
+          fileSize: Number(f.fileSize),
+          mimeType: f.mimeType,
+          extension: f.extension,
+          createdAt: f.createdAt,
+        })),
+      };
+    }
+
+    throw new NotFoundException('Fichier ou album introuvable ou inactif.');
   }
 
   /**
-   * Vérifier le mot de passe d'un fichier
+   * Vérifier le mot de passe d'un fichier ou d'un album
    */
   async verifyPassword(slug: string, password: string): Promise<{ valid: boolean; message?: string }> {
+    // Check file
     const file = await this.prisma.sharedFile.findUnique({
       where: { slug },
+      include: { album: true },
     });
 
-    if (!file || !file.isActive) {
-      throw new NotFoundException('Fichier introuvable.');
-    }
-
-    if (!file.passwordHash) {
+    if (file && file.isActive) {
+      const effectiveHash = file.passwordHash || file.album?.passwordHash;
+      if (!effectiveHash) return { valid: true };
+      const isMatch = await bcrypt.compare(password, effectiveHash);
+      if (!isMatch) return { valid: false, message: 'Mot de passe incorrect.' };
       return { valid: true };
     }
 
-    const isMatch = await bcrypt.compare(password, file.passwordHash);
-    if (!isMatch) {
-      return { valid: false, message: 'Mot de passe incorrect.' };
+    // Check album
+    const album = await this.prisma.sharedAlbum.findUnique({
+      where: { slug },
+    });
+
+    if (album && album.isActive) {
+      if (!album.passwordHash) return { valid: true };
+      const isMatch = await bcrypt.compare(password, album.passwordHash);
+      if (!isMatch) return { valid: false, message: 'Mot de passe incorrect.' };
+      return { valid: true };
     }
 
-    return { valid: true };
+    throw new NotFoundException('Fichier ou album introuvable.');
   }
 
   /**
-   * Procéder au téléchargement d'un fichier :
-   * Valide les contraintes, incrémente les compteurs et enregistre l'analytique.
+   * Vérifier le mot de passe pour un album
+   */
+  async verifyAlbumPassword(slug: string, password: string): Promise<{ valid: boolean; message?: string }> {
+    return await this.verifyPassword(slug, password);
+  }
+
+  /**
+   * Procéder au téléchargement d'un fichier individuel
    */
   async prepareDownload(slug: string, password?: string, reqInfo?: { ip?: string; userAgent?: string }) {
     const file = await this.prisma.sharedFile.findUnique({
       where: { slug },
+      include: { album: true },
     });
 
     if (!file || !file.isActive) {
       throw new NotFoundException('Fichier introuvable ou inactif.');
     }
 
-    if (file.expiresAt && new Date(file.expiresAt) < new Date()) {
+    const effectiveExpiresAt = file.expiresAt || file.album?.expiresAt;
+    if (effectiveExpiresAt && new Date(effectiveExpiresAt) < new Date()) {
       throw new ForbiddenException('Le lien de partage pour ce fichier a expiré.');
     }
 
@@ -448,11 +802,12 @@ export class FilesService {
       throw new ForbiddenException('La limite maximale de téléchargements pour ce fichier a été atteinte.');
     }
 
-    if (file.passwordHash) {
+    const effectivePasswordHash = file.passwordHash || file.album?.passwordHash;
+    if (effectivePasswordHash) {
       if (!password) {
         throw new ForbiddenException('Ce fichier est protégé par un mot de passe.');
       }
-      const isMatch = await bcrypt.compare(password, file.passwordHash);
+      const isMatch = await bcrypt.compare(password, effectivePasswordHash);
       if (!isMatch) {
         throw new ForbiddenException('Mot de passe incorrect.');
       }
@@ -503,21 +858,24 @@ export class FilesService {
   async preparePreview(slug: string, password?: string) {
     const file = await this.prisma.sharedFile.findUnique({
       where: { slug },
+      include: { album: true },
     });
 
     if (!file || !file.isActive) {
       throw new NotFoundException('Fichier introuvable ou inactif.');
     }
 
-    if (file.expiresAt && new Date(file.expiresAt) < new Date()) {
+    const effectiveExpiresAt = file.expiresAt || file.album?.expiresAt;
+    if (effectiveExpiresAt && new Date(effectiveExpiresAt) < new Date()) {
       throw new ForbiddenException('Le lien de partage pour ce fichier a expiré.');
     }
 
-    if (file.passwordHash) {
+    const effectivePasswordHash = file.passwordHash || file.album?.passwordHash;
+    if (effectivePasswordHash) {
       if (!password) {
         throw new ForbiddenException('Ce fichier est protégé par un mot de passe.');
       }
-      const isMatch = await bcrypt.compare(password, file.passwordHash);
+      const isMatch = await bcrypt.compare(password, effectivePasswordHash);
       if (!isMatch) {
         throw new ForbiddenException('Mot de passe incorrect.');
       }
@@ -538,6 +896,119 @@ export class FilesService {
       ...fileStream,
       file: this.formatFile(file),
     };
+  }
+
+  /**
+   * Streaming d'archive ZIP pour un album complet ou une sélection de fichiers
+   */
+  async streamAlbumZip(
+    slug: string,
+    password: string | undefined,
+    fileIds: string[] | undefined,
+    reqInfo: { ip?: string; userAgent?: string },
+    res: Response,
+  ) {
+    const album = await this.prisma.sharedAlbum.findUnique({
+      where: { slug },
+      include: {
+        files: {
+          where: { isActive: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+
+    if (!album || !album.isActive) {
+      throw new NotFoundException('Album introuvable ou inactif.');
+    }
+
+    if (album.expiresAt && new Date(album.expiresAt) < new Date()) {
+      throw new ForbiddenException('Le lien de partage pour cet album a expiré.');
+    }
+
+    if (album.maxDownloads && album.downloadsCount >= album.maxDownloads) {
+      throw new ForbiddenException('La limite maximale de téléchargements pour cet album a été atteinte.');
+    }
+
+    if (album.passwordHash) {
+      if (!password) {
+        throw new ForbiddenException('Cet album est protégé par un mot de passe.');
+      }
+      const isMatch = await bcrypt.compare(password, album.passwordHash);
+      if (!isMatch) {
+        throw new ForbiddenException('Mot de passe incorrect.');
+      }
+    }
+
+    let filesToZip = album.files;
+    if (fileIds && fileIds.length > 0) {
+      filesToZip = filesToZip.filter((f) => fileIds.includes(f.id));
+    }
+
+    if (filesToZip.length === 0) {
+      throw new BadRequestException('Aucun fichier sélectionné pour le téléchargement.');
+    }
+
+    // Incrémenter le compteur de téléchargement de l'album et logger les analytics
+    const { browser, os, device } = this.parseUserAgent(reqInfo?.userAgent);
+    await Promise.all([
+      this.prisma.sharedAlbum.update({
+        where: { id: album.id },
+        data: { downloadsCount: { increment: 1 } },
+      }),
+      this.prisma.albumDownload.create({
+        data: {
+          albumId: album.id,
+          ipAddress: reqInfo?.ip || null,
+          userAgent: reqInfo?.userAgent || null,
+          device,
+          browser,
+          os,
+          country: 'Bénin',
+        },
+      }),
+    ]);
+
+    const sanitizedTitle = album.title.replace(/[/\\?%*:|"<>]/g, '-').trim() || 'album';
+    const zipFilename = `${sanitizedTitle}.zip`;
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(zipFilename)}"`);
+
+    const archive = new ZipArchive({
+      zlib: { level: 6 },
+    });
+
+    archive.on('error', (err) => {
+      console.error('Erreur compression ZIP album:', err);
+      if (!res.headersSent) {
+        res.status(500).json({ message: 'Erreur lors de la création de l’archive ZIP.' });
+      }
+    });
+
+    archive.pipe(res);
+
+    const seenNames = new Set<string>();
+    for (const file of filesToZip) {
+      let safeName = file.originalName;
+      let count = 1;
+      const ext = path.extname(safeName);
+      const base = path.basename(safeName, ext);
+      while (seenNames.has(safeName.toLowerCase())) {
+        safeName = `${base} (${count})${ext}`;
+        count++;
+      }
+      seenNames.add(safeName.toLowerCase());
+
+      try {
+        const fileStream = await this.r2Storage.getFileStream(file.fileKey);
+        archive.append(fileStream.stream, { name: safeName });
+      } catch (err) {
+        console.error(`Erreur lecture fichier ${file.originalName}:`, err);
+      }
+    }
+
+    await archive.finalize();
   }
 
   private async generateUniqueSlug(): Promise<string> {

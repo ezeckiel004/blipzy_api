@@ -12,13 +12,21 @@ import {
   Req,
   Res,
   UploadedFile,
+  UploadedFiles,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { FilesService } from './files.service.js';
-import { UpdateFileDto, UploadedFilePayload, UploadFileDto, VerifyFilePasswordDto } from './dto/file.dto.js';
+import {
+  UpdateAlbumDto,
+  UpdateFileDto,
+  UploadAlbumDto,
+  UploadedFilePayload,
+  UploadFileDto,
+  VerifyFilePasswordDto,
+} from './dto/file.dto.js';
 import { CurrentUser, Public } from '../../common/decorators/auth.decorator.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 
@@ -54,6 +62,33 @@ export class FilesController {
   }
 
   /**
+   * Upload d'un album / pack d'événements multi-fichiers
+   */
+  @UseGuards(JwtAuthGuard)
+  @Post('album/upload')
+  @UseInterceptors(
+    FilesInterceptor('files', 250, {
+      limits: {
+        fileSize: 1024 * 1024 * 1024,
+      },
+    }),
+  )
+  @HttpCode(HttpStatus.CREATED)
+  async uploadAlbum(
+    @CurrentUser('id') userId: string,
+    @UploadedFiles() files: any[],
+    @Body() dto: UploadAlbumDto,
+  ) {
+    const album = await this.filesService.uploadAlbum(userId, files as UploadedFilePayload[], dto);
+    return {
+      message: 'Album créé et partagé avec succès !',
+      album,
+      id: album.id,
+      slug: album.slug,
+    };
+  }
+
+  /**
    * Quotas de fichiers de l'utilisateur
    */
   @UseGuards(JwtAuthGuard)
@@ -63,13 +98,31 @@ export class FilesController {
   }
 
   /**
-   * Liste des fichiers de l'utilisateur
+   * Liste des fichiers et albums de l'utilisateur
    */
   @UseGuards(JwtAuthGuard)
   @Get()
   async findAll(@CurrentUser('id') userId: string) {
-    const files = await this.filesService.findAll(userId);
-    return { files };
+    const { files, albums } = await this.filesService.findAll(userId);
+    return { files, albums };
+  }
+
+  /**
+   * Détails d'un album et ses fichiers
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('album/:id')
+  async findOneAlbum(@CurrentUser('id') userId: string, @Param('id') id: string) {
+    return await this.filesService.getAlbum(userId, id);
+  }
+
+  /**
+   * Suppression d'un album complet et de ses fichiers
+   */
+  @UseGuards(JwtAuthGuard)
+  @Delete('album/:id')
+  async deleteAlbum(@CurrentUser('id') userId: string, @Param('id') id: string) {
+    return await this.filesService.deleteAlbum(userId, id);
   }
 
   /**
@@ -195,5 +248,39 @@ export class FilesController {
     }
 
     return previewResult.stream.pipe(res);
+  }
+
+  /**
+   * Téléchargement de l'album en archive ZIP (complet ou sélection d'IDs)
+   */
+  @Public()
+  @Get('public/album/:slug/download-zip')
+  async downloadAlbumZip(
+    @Param('slug') slug: string,
+    @Query('password') password: string | undefined,
+    @Query('fileIds') fileIds: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const reqInfo = {
+      ip: (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress,
+      userAgent: req.headers['user-agent'],
+    };
+
+    const idsArray = fileIds ? fileIds.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    await this.filesService.streamAlbumZip(slug, password, idsArray, reqInfo, res);
+  }
+
+  /**
+   * Vérification du mot de passe pour un album
+   */
+  @Public()
+  @Post('public/album/:slug/verify-password')
+  @HttpCode(HttpStatus.OK)
+  async verifyAlbumPassword(
+    @Param('slug') slug: string,
+    @Body() dto: VerifyFilePasswordDto,
+  ) {
+    return await this.filesService.verifyAlbumPassword(slug, dto.password);
   }
 }

@@ -38,6 +38,7 @@ model User {
   links                  Link[]
   qrCodes                QrCode[]
   sharedFiles            SharedFile[]
+  sharedAlbums           SharedAlbum[]
   forms                  Form[]
 
   @@map("users")
@@ -54,6 +55,7 @@ model Workspace {
   links       Link[]
   qrCodes     QrCode[]
   sharedFiles SharedFile[]
+  sharedAlbums SharedAlbum[]
   forms       Form[]
 
   @@map("workspaces")
@@ -234,16 +236,64 @@ model SharedFile {
 
   userId         String
   workspaceId    String?
+  albumId        String?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
   user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   workspace      Workspace?     @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  album          SharedAlbum?   @relation(fields: [albumId], references: [id], onDelete: Cascade)
   downloads      FileDownload[]
 
   @@index([slug])
   @@index([userId])
+  @@index([albumId])
   @@map("shared_files")
+}
+
+model SharedAlbum {
+  id             String          @id @default(uuid())
+  title          String
+  description    String?
+  slug           String          @unique
+  passwordHash   String?         // Mot de passe pour protéger tout l'album
+  expiresAt      DateTime?       // Date d'expiration de l'album
+  maxDownloads   Int?            // Limite de téléchargements complets
+  downloadsCount Int             @default(0)
+  viewsCount     Int             @default(0)
+  isActive       Boolean         @default(true)
+
+  userId         String
+  workspaceId    String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace      Workspace?      @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  files          SharedFile[]
+  downloads      AlbumDownload[]
+
+  @@index([slug])
+  @@index([userId])
+  @@map("shared_albums")
+}
+
+model AlbumDownload {
+  id          String      @id @default(uuid())
+  albumId     String
+  ipAddress   String?
+  userAgent   String?
+  device      String?
+  browser     String?
+  os          String?
+  country     String?     @default("Bénin")
+  createdAt   DateTime    @default(now())
+
+  album       SharedAlbum @relation(fields: [albumId], references: [id], onDelete: Cascade)
+
+  @@index([albumId])
+  @@index([createdAt])
+  @@map("album_downloads")
 }
 
 model FileDownload {
