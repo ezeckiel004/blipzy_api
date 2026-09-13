@@ -87,7 +87,7 @@ export class LinksService {
    * Lister tous les liens de l'utilisateur
    */
   async findAll(userId: string) {
-    return await this.prisma.link.findMany({
+    const links = await this.prisma.link.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
       include: {
@@ -95,6 +95,14 @@ export class LinksService {
           select: { analytics: true },
         },
       },
+    });
+
+    return links.map((link) => {
+      const { passwordHash, ...rest } = link;
+      return {
+        ...rest,
+        hasPassword: Boolean(passwordHash),
+      };
     });
   }
 
@@ -178,6 +186,7 @@ export class LinksService {
         isActive: link.isActive,
         expiresAt: link.expiresAt,
         maxClicks: link.maxClicks,
+        hasPassword: Boolean(link.passwordHash),
         createdAt: link.createdAt,
         updatedAt: link.updatedAt,
       },
@@ -208,7 +217,16 @@ export class LinksService {
       throw new NotFoundException('Lien introuvable.');
     }
 
-    return await this.prisma.link.update({
+    let passwordHashUpdate: string | null | undefined = undefined;
+    if (dto.password !== undefined) {
+      if (dto.password && dto.password.trim().length > 0) {
+        passwordHashUpdate = await bcrypt.hash(dto.password.trim(), 10);
+      } else {
+        passwordHashUpdate = null;
+      }
+    }
+
+    const updated = await this.prisma.link.update({
       where: { id: linkId },
       data: {
         ...(dto.title !== undefined && { title: dto.title }),
@@ -218,8 +236,15 @@ export class LinksService {
           expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
         }),
         ...(dto.maxClicks !== undefined && { maxClicks: dto.maxClicks }),
+        ...(passwordHashUpdate !== undefined && { passwordHash: passwordHashUpdate }),
       },
     });
+
+    const { passwordHash, ...safeUpdated } = updated;
+    return {
+      ...safeUpdated,
+      hasPassword: Boolean(passwordHash),
+    };
   }
 
   /**

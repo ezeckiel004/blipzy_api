@@ -527,7 +527,10 @@ export class FilesService {
       },
     });
 
-    return this.formatFile(updated);
+    return {
+      ...this.formatFile(updated),
+      hasPassword: !!updated.passwordHash,
+    };
   }
 
   /**

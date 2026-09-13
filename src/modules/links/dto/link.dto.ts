@@ -72,4 +72,8 @@ export class UpdateLinkDto {
   @IsInt()
   @IsOptional()
   maxClicks?: number | null;
+
+  @IsString()
+  @IsOptional()
+  password?: string | null;
 }
