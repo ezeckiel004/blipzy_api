@@ -62,7 +62,7 @@ export class FilesController {
   }
 
   /**
-   * Upload d'un album / pack d'événements multi-fichiers
+   * Upload d'un album multi-fichiers
    */
   @UseGuards(JwtAuthGuard)
   @Post('album/upload')

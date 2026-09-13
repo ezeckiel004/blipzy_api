@@ -209,7 +209,7 @@ export class FilesService {
   }
 
   /**
-   * Upload et création d'un album / pack d'événements multi-fichiers
+   * Upload et création d'un album multi-fichiers
    */
   async uploadAlbum(userId: string, files: UploadedFilePayload[], dto: UploadAlbumDto) {
     if (!files || files.length === 0) {
