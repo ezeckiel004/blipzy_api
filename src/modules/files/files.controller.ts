@@ -126,6 +126,23 @@ export class FilesController {
   }
 
   /**
+   * Mise à jour des métadonnées d'un album
+   */
+  @UseGuards(JwtAuthGuard)
+  @Patch('album/:id')
+  async updateAlbum(
+    @CurrentUser('id') userId: string,
+    @Param('id') id: string,
+    @Body() dto: UpdateAlbumDto,
+  ) {
+    const album = await this.filesService.updateAlbum(userId, id, dto);
+    return {
+      message: 'Album mis à jour avec succès.',
+      album,
+    };
+  }
+
+  /**
    * Détails d'un fichier et son historique de téléchargements
    */
   @UseGuards(JwtAuthGuard)

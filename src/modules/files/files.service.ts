@@ -574,6 +574,68 @@ export class FilesService {
   }
 
   /**
+   * Mise à jour des métadonnées d'un album (titre, description, mot de passe, expiration, limite)
+   */
+  async updateAlbum(userId: string, id: string, dto: UpdateAlbumDto) {
+    const album = await this.prisma.sharedAlbum.findFirst({
+      where: { id, userId },
+      include: {
+        files: true,
+      },
+    });
+
+    if (!album) {
+      throw new NotFoundException('Album introuvable.');
+    }
+
+    let passwordHash = album.passwordHash;
+    if (dto.password !== undefined) {
+      if (dto.password && dto.password.trim().length > 0) {
+        passwordHash = await bcrypt.hash(dto.password.trim(), 10);
+      } else {
+        passwordHash = null;
+      }
+    }
+
+    const updated = await this.prisma.sharedAlbum.update({
+      where: { id },
+      data: {
+        title: dto.title !== undefined ? dto.title.trim() : album.title,
+        description: dto.description !== undefined ? (dto.description ? dto.description.trim() : null) : album.description,
+        passwordHash,
+        expiresAt: dto.expiresAt !== undefined ? (dto.expiresAt ? new Date(dto.expiresAt) : null) : album.expiresAt,
+        maxDownloads: dto.maxDownloads !== undefined ? dto.maxDownloads : album.maxDownloads,
+        isActive: dto.isActive !== undefined ? dto.isActive : album.isActive,
+      },
+      include: {
+        files: {
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+
+    return {
+      id: updated.id,
+      title: updated.title,
+      description: updated.description,
+      slug: updated.slug,
+      hasPassword: !!updated.passwordHash,
+      expiresAt: updated.expiresAt,
+      maxDownloads: updated.maxDownloads,
+      downloadsCount: updated.downloadsCount,
+      viewsCount: updated.viewsCount,
+      isActive: updated.isActive,
+      isExpired: updated.expiresAt ? new Date(updated.expiresAt) < new Date() : false,
+      isLimitReached: updated.maxDownloads ? updated.downloadsCount >= updated.maxDownloads : false,
+      createdAt: updated.createdAt,
+      updatedAt: updated.updatedAt,
+      filesCount: updated.files.length,
+      totalSize: updated.files.reduce((acc, f) => acc + Number(f.fileSize), 0),
+      files: updated.files.map((f) => this.formatFile(f)),
+    };
+  }
+
+  /**
    * Suppression d'un album et de tous ses fichiers
    */
   async deleteAlbum(userId: string, id: string) {
