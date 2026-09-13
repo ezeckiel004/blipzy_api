@@ -13,10 +13,6 @@ export class SearchController {
     @CurrentUser('id') userId: string,
     @Query('q') query?: string,
   ) {
-    const results = await this.searchService.search(userId, query || '');
-    return {
-      success: true,
-      data: results,
-    };
+    return await this.searchService.search(userId, query || '');
   }
 }

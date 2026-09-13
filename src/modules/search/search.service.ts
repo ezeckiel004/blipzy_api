@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 export interface SearchResultItem {
@@ -14,10 +14,23 @@ export interface SearchResultItem {
 
 @Injectable()
 export class SearchService {
+  private readonly logger = new Logger(SearchService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async search(userId: string, query: string) {
-    const q = query.trim();
+    if (!userId) {
+      return {
+        links: [],
+        qrCodes: [],
+        files: [],
+        albums: [],
+        forms: [],
+        total: 0,
+      };
+    }
+
+    const q = (query || '').trim();
     if (!q || q.length === 0) {
       return {
         links: [],
@@ -29,9 +42,10 @@ export class SearchService {
       };
     }
 
-    const [links, qrCodes, files, albums, forms] = await Promise.all([
-      // Liens courts
-      this.prisma.link.findMany({
+    // 1. Liens courts
+    let formattedLinks: any[] = [];
+    try {
+      const links = await this.prisma.link.findMany({
         where: {
           userId,
           OR: [
@@ -50,10 +64,26 @@ export class SearchService {
           clicks: true,
           createdAt: true,
         },
-      }),
+      });
 
-      // QR Codes
-      this.prisma.qrCode.findMany({
+      formattedLinks = links.map((l) => ({
+        id: l.id,
+        type: 'link' as const,
+        title: l.title || l.slug,
+        subtitle: l.originalUrl,
+        slug: l.slug,
+        url: `/app/links/${l.id}`,
+        badge: `${l.clicks} clics`,
+        createdAt: l.createdAt,
+      }));
+    } catch (err: any) {
+      this.logger.error(`Erreur recherche links: ${err.message}`, err.stack);
+    }
+
+    // 2. QR Codes
+    let formattedQrCodes: any[] = [];
+    try {
+      const qrCodes = await this.prisma.qrCode.findMany({
         where: {
           userId,
           OR: [
@@ -70,13 +100,30 @@ export class SearchService {
           title: true,
           slug: true,
           type: true,
-          scanCount: true,
+          scans: true,
           createdAt: true,
         },
-      }),
+      });
 
-      // Fichiers
-      this.prisma.sharedFile.findMany({
+      formattedQrCodes = qrCodes.map((q) => ({
+        id: q.id,
+        type: 'qr' as const,
+        title: q.title || `QR ${q.type}`,
+        subtitle: `/qr/${q.slug}`,
+        slug: q.slug,
+        url: `/app/qr-codes/${q.id}`,
+        badge: `${q.scans} scans`,
+        qrType: q.type,
+        createdAt: q.createdAt,
+      }));
+    } catch (err: any) {
+      this.logger.error(`Erreur recherche qrCodes: ${err.message}`, err.stack);
+    }
+
+    // 3. Fichiers partagés
+    let formattedFiles: any[] = [];
+    try {
+      const files = await this.prisma.sharedFile.findMany({
         where: {
           userId,
           OR: [
@@ -96,10 +143,28 @@ export class SearchService {
           extension: true,
           createdAt: true,
         },
-      }),
+      });
 
-      // Albums
-      this.prisma.sharedAlbum.findMany({
+      formattedFiles = files.map((f) => ({
+        id: f.id,
+        type: 'file' as const,
+        title: f.title || f.originalName,
+        subtitle: f.originalName,
+        slug: f.slug,
+        url: `/app/files/${f.id}`,
+        fileSize: Number(f.fileSize || 0),
+        extension: f.extension,
+        badge: f.extension ? f.extension.toUpperCase() : 'FILE',
+        createdAt: f.createdAt,
+      }));
+    } catch (err: any) {
+      this.logger.error(`Erreur recherche files: ${err.message}`, err.stack);
+    }
+
+    // 4. Albums
+    let formattedAlbums: any[] = [];
+    try {
+      const albums = await this.prisma.sharedAlbum.findMany({
         where: {
           userId,
           OR: [
@@ -119,10 +184,26 @@ export class SearchService {
             select: { files: true },
           },
         },
-      }),
+      });
 
-      // Formulaires
-      this.prisma.form.findMany({
+      formattedAlbums = albums.map((a) => ({
+        id: a.id,
+        type: 'album' as const,
+        title: a.title,
+        subtitle: `${a._count?.files || 0} fichier(s)`,
+        slug: a.slug,
+        url: `/app/files`,
+        badge: 'Album',
+        createdAt: a.createdAt,
+      }));
+    } catch (err: any) {
+      this.logger.error(`Erreur recherche albums: ${err.message}`, err.stack);
+    }
+
+    // 5. Formulaires
+    let formattedForms: any[] = [];
+    try {
+      const forms = await this.prisma.form.findMany({
         where: {
           userId,
           OR: [
@@ -140,66 +221,21 @@ export class SearchService {
           submissionsCount: true,
           createdAt: true,
         },
-      }),
-    ]);
+      });
 
-    const formattedLinks = links.map((l) => ({
-      id: l.id,
-      type: 'link' as const,
-      title: l.title || l.slug,
-      subtitle: l.originalUrl,
-      slug: l.slug,
-      url: `/app/links/${l.id}`,
-      badge: `${l.clicks} clics`,
-      createdAt: l.createdAt,
-    }));
-
-    const formattedQrCodes = qrCodes.map((q) => ({
-      id: q.id,
-      type: 'qr' as const,
-      title: q.title || `QR ${q.type}`,
-      subtitle: `/qr/${q.slug}`,
-      slug: q.slug,
-      url: `/app/qr-codes/${q.id}`,
-      badge: `${q.scanCount} scans`,
-      qrType: q.type,
-      createdAt: q.createdAt,
-    }));
-
-    const formattedFiles = files.map((f) => ({
-      id: f.id,
-      type: 'file' as const,
-      title: f.title || f.originalName,
-      subtitle: f.originalName,
-      slug: f.slug,
-      url: `/app/files/${f.id}`,
-      fileSize: Number(f.fileSize || 0),
-      extension: f.extension,
-      badge: f.extension ? f.extension.toUpperCase() : 'FILE',
-      createdAt: f.createdAt,
-    }));
-
-    const formattedAlbums = albums.map((a) => ({
-      id: a.id,
-      type: 'album' as const,
-      title: a.title,
-      subtitle: `${a._count.files} fichier(s)`,
-      slug: a.slug,
-      url: `/app/files`,
-      badge: 'Album',
-      createdAt: a.createdAt,
-    }));
-
-    const formattedForms = forms.map((f) => ({
-      id: f.id,
-      type: 'form' as const,
-      title: f.title,
-      subtitle: `/forms/${f.slug}`,
-      slug: f.slug,
-      url: `/app/forms/${f.id}/edit`,
-      badge: `${f.submissionsCount} réponses`,
-      createdAt: f.createdAt,
-    }));
+      formattedForms = forms.map((f) => ({
+        id: f.id,
+        type: 'form' as const,
+        title: f.title,
+        subtitle: `/forms/${f.slug}`,
+        slug: f.slug,
+        url: `/app/forms/${f.id}/edit`,
+        badge: `${f.submissionsCount} réponses`,
+        createdAt: f.createdAt,
+      }));
+    } catch (err: any) {
+      this.logger.error(`Erreur recherche forms: ${err.message}`, err.stack);
+    }
 
     const total =
       formattedLinks.length +
