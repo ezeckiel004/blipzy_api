@@ -10,6 +10,7 @@ import { FormsModule } from './modules/forms/forms.module.js';
 import { AnalyticsModule } from './modules/analytics/analytics.module.js';
 import { WorkspacesModule } from './modules/workspaces/workspaces.module.js';
 import { AdminModule } from './modules/admin/admin.module.js';
+import { SearchModule } from './modules/search/search.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -29,6 +30,7 @@ import { AppService } from './app.service.js';
     AnalyticsModule,
     WorkspacesModule,
     AdminModule,
+    SearchModule,
   ],
   controllers: [AppController],
   providers: [AppService],
