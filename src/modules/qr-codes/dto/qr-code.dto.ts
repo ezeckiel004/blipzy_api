@@ -1,4 +1,4 @@
-﻿import {
+import {
   IsBoolean,
   IsEnum,
   IsNotEmpty,
@@ -69,6 +69,10 @@ export class UpdateQrCodeDto {
   @IsString()
   @IsOptional()
   title?: string;
+
+  @IsString()
+  @IsOptional()
+  slug?: string;
 
   @IsString()
   @IsOptional()

@@ -142,9 +142,14 @@ export class LinksService {
    * Obtenir les détails et statistiques complètes d'un lien
    */
   async findOneWithAnalytics(userId: string, linkId: string) {
-    const link = await this.prisma.link.findFirst({
-      where: { id: linkId, userId },
+    const link = await this.prisma.link.findUnique({
+      where: { id: linkId },
       include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
         analytics: {
           orderBy: { createdAt: 'desc' },
           take: 500,
@@ -154,6 +159,13 @@ export class LinksService {
 
     if (!link) {
       throw new NotFoundException('Lien introuvable.');
+    }
+
+    const isDirectOwner = link.userId === userId;
+    const isMember = link.workspace?.members.some((m) => m.userId === userId);
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas accès à ce lien.");
     }
 
     // Agrégation statistique complète
@@ -241,12 +253,38 @@ export class LinksService {
    * Modifier un lien
    */
   async update(userId: string, linkId: string, dto: UpdateLinkDto) {
-    const link = await this.prisma.link.findFirst({
-      where: { id: linkId, userId },
+    const link = await this.prisma.link.findUnique({
+      where: { id: linkId },
+      include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
+      },
     });
 
     if (!link) {
       throw new NotFoundException('Lien introuvable.');
+    }
+
+    const isDirectOwner = link.userId === userId;
+    const isMember = link.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'EDITOR'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour modifier ce lien.");
+    }
+
+    // Si le slug est modifié, vérifier qu'il est unique
+    if (dto.slug && dto.slug !== link.slug) {
+      const existing = await this.prisma.link.findUnique({
+        where: { slug: dto.slug },
+      });
+      if (existing) {
+        throw new ConflictException('Ce slug personnalisé est déjà utilisé.');
+      }
     }
 
     let passwordHashUpdate: string | null | undefined = undefined;
@@ -263,6 +301,7 @@ export class LinksService {
       data: {
         ...(dto.title !== undefined && { title: dto.title }),
         ...(dto.originalUrl !== undefined && { originalUrl: dto.originalUrl }),
+        ...(dto.slug !== undefined && { slug: dto.slug }),
         ...(dto.isActive !== undefined && { isActive: dto.isActive }),
         ...(dto.expiresAt !== undefined && {
           expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
@@ -283,12 +322,28 @@ export class LinksService {
    * Supprimer un lien
    */
   async delete(userId: string, linkId: string) {
-    const link = await this.prisma.link.findFirst({
-      where: { id: linkId, userId },
+    const link = await this.prisma.link.findUnique({
+      where: { id: linkId },
+      include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
+      },
     });
 
     if (!link) {
       throw new NotFoundException('Lien introuvable.');
+    }
+
+    const isDirectOwner = link.userId === userId;
+    const isMember = link.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour supprimer ce lien.");
     }
 
     await this.prisma.link.delete({

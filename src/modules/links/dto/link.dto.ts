@@ -57,9 +57,16 @@ export class UpdateLinkDto {
   @IsOptional()
   originalUrl?: string;
 
-  @IsString()
+  @IsString({ message: 'Le titre doit être une chaîne' })
   @IsOptional()
   title?: string;
+
+  @IsString({ message: 'Le slug doit être une chaîne' })
+  @IsOptional()
+  @Matches(/^[a-zA-Z0-9_-]+$/, {
+    message: 'Le slug ne peut contenir que des lettres, chiffres, tirets et underscores',
+  })
+  slug?: string;
 
   @IsBoolean()
   @IsOptional()
@@ -76,4 +83,16 @@ export class UpdateLinkDto {
   @IsString()
   @IsOptional()
   password?: string | null;
+
+  @IsString()
+  @IsOptional()
+  utmSource?: string | null;
+
+  @IsString()
+  @IsOptional()
+  utmMedium?: string | null;
+
+  @IsString()
+  @IsOptional()
+  utmCampaign?: string | null;
 }
