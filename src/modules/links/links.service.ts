@@ -181,7 +181,7 @@ export class LinksService {
         title: link.title,
         originalUrl: link.originalUrl,
         slug: link.slug,
-        shortUrl: `https://blipzy.co/${link.slug}`,
+        shortUrl: `${process.env.FRONTEND_URL || 'https://blipzy-ecru.vercel.app'}/r/${link.slug}`,
         clicks: link.clicks,
         isActive: link.isActive,
         expiresAt: link.expiresAt,
