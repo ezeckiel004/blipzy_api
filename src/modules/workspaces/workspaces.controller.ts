@@ -12,13 +12,22 @@ import {
 } from '@nestjs/common';
 import { WorkspacesService } from './workspaces.service.js';
 import { InviteMemberDto, UpdateMemberRoleDto, UpdateWorkspaceDto } from './dto/workspace.dto.js';
-import { CurrentUser } from '../../common/decorators/auth.decorator.js';
+import { CurrentUser, Public } from '../../common/decorators/auth.decorator.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 
 @UseGuards(JwtAuthGuard)
 @Controller('workspaces')
 export class WorkspacesController {
   constructor(private readonly workspacesService: WorkspacesService) {}
+
+  /**
+   * Consulter un espace de travail public par son slug
+   */
+  @Public()
+  @Get('public/:slug')
+  async getPublicWorkspace(@Param('slug') slug: string) {
+    return await this.workspacesService.getPublicWorkspaceBySlug(slug);
+  }
 
   /**
    * Récupérer les données de l'espace de travail actif de l'utilisateur

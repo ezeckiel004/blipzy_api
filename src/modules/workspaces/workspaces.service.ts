@@ -17,6 +17,54 @@ export class WorkspacesService {
   ) {}
 
   /**
+   * Récupère les données publiques d'un espace de travail via son slug
+   */
+  async getPublicWorkspaceBySlug(slug: string) {
+    const workspace = await this.prisma.workspace.findUnique({
+      where: { slug },
+      include: {
+        links: {
+          where: { isActive: true },
+          take: 6,
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, title: true, slug: true, clicks: true, createdAt: true },
+        },
+        forms: {
+          where: { isPublished: true },
+          take: 4,
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, title: true, slug: true, submissionsCount: true },
+        },
+        sharedFiles: {
+          where: { isActive: true },
+          take: 4,
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, title: true, slug: true, fileSize: true, downloadsCount: true },
+        },
+      },
+    });
+
+    if (!workspace) {
+      throw new NotFoundException(`Espace de travail "${slug}" introuvable.`);
+    }
+
+    return {
+      workspace: {
+        id: workspace.id,
+        name: workspace.name,
+        slug: workspace.slug,
+        createdAt: workspace.createdAt,
+      },
+      links: workspace.links,
+      forms: workspace.forms,
+      files: workspace.sharedFiles.map((f) => ({
+        ...f,
+        fileSize: Number(f.fileSize),
+      })),
+    };
+  }
+
+  /**
    * Récupère l'espace de travail actif de l'utilisateur connecté avec quotas et membres
    */
   async getCurrentWorkspace(userId: string) {
