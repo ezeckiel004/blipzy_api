@@ -38,12 +38,21 @@ export class AuthController {
   @Public()
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
-  async register(@Body() dto: RegisterDto) {
+  async register(
+    @Body() dto: RegisterDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const result = await this.authService.register(dto);
+    if (result.tokens) {
+      this.setAuthCookies(res, result.tokens);
+    }
     return {
       message: result.message,
       email: result.email,
-      requiresVerification: true,
+      requiresVerification: !result.tokens,
+      user: result.user,
+      accessToken: result.tokens?.accessToken,
+      tokens: result.tokens,
     };
   }
 

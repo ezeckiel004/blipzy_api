@@ -33,7 +33,7 @@ export class AuthService {
    * Inscription : Création du compte avec code à 6 chiffres
    * N'émet PAS de token d'accès tant que l'email n'est pas validé.
    */
-  async register(dto: RegisterDto): Promise<{ message: string; email: string }> {
+  async register(dto: RegisterDto): Promise<{ message: string; email: string; user?: UserResponse; tokens?: Tokens }> {
     const email = dto.email.toLowerCase().trim();
 
     const existing = await this.prisma.user.findUnique({
@@ -54,8 +54,13 @@ export class AuthService {
           },
         });
 
-        const tokens = await this.generateTokens(updatedUser.id, updatedUser.email, updatedUser.role);
-        await this.updateRefreshTokenHash(updatedUser.id, tokens.refreshToken);
+        const tokens = await this.generateTokens({
+          sub: updatedUser.id,
+          email: updatedUser.email,
+          role: updatedUser.role,
+          plan: updatedUser.plan,
+        });
+        await this.updateRefreshToken(updatedUser.id, tokens.refreshToken);
 
         return {
           message: 'Votre compte a été activé avec succès ! Bienvenue dans votre espace de travail.',
