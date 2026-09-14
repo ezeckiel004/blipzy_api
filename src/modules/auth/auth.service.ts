@@ -41,6 +41,25 @@ export class AuthService {
     });
 
     if (existing) {
+      // Si l'utilisateur a été pré-créé suite à une invitation d'espace de travail (sans mot de passe)
+      if (!existing.passwordHash) {
+        const saltRounds = 12;
+        const passwordHash = await bcrypt.hash(dto.password, saltRounds);
+        await this.prisma.user.update({
+          where: { id: existing.id },
+          data: {
+            passwordHash,
+            name: dto.name || existing.name,
+            isEmailVerified: true,
+          },
+        });
+
+        return {
+          message: 'Votre compte a été activé avec succès ! Vous pouvez maintenant vous connecter pour accéder à votre espace de travail.',
+          email,
+        };
+      }
+
       if (existing.isEmailVerified) {
         throw new ConflictException('Cette adresse email est déjà associée à un compte.');
       }
