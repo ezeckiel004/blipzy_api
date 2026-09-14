@@ -11,6 +11,8 @@ import {
   Req,
   Res,
   UseGuards,
+  Headers,
+  Query,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { FormsService } from './forms.service.js';
@@ -29,12 +31,18 @@ export class FormsController {
     @CurrentUser('id') userId: string,
     @Body() dto: CreateFormDto,
     @Req() req: Request,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
   ) {
     const rawFields = req.body?.fieldsConfig || dto.fieldsConfig;
-    const form = await this.formsService.create(userId, {
-      ...dto,
-      fieldsConfig: rawFields,
-    });
+    const form = await this.formsService.create(
+      userId,
+      {
+        ...dto,
+        fieldsConfig: rawFields,
+      },
+      queryWsId || headerWsId,
+    );
     return {
       message: 'Formulaire créé avec succès !',
       form,
@@ -51,8 +59,12 @@ export class FormsController {
 
   @UseGuards(JwtAuthGuard)
   @Get()
-  async findAll(@CurrentUser('id') userId: string) {
-    const forms = await this.formsService.findAll(userId);
+  async findAll(
+    @CurrentUser('id') userId: string,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
+  ) {
+    const forms = await this.formsService.findAll(userId, queryWsId || headerWsId);
     return { forms };
   }
 

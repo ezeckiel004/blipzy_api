@@ -9,6 +9,8 @@ import {
   Patch,
   Post,
   UseGuards,
+  Headers,
+  Query,
 } from '@nestjs/common';
 import { WorkspacesService } from './workspaces.service.js';
 import { InviteMemberDto, UpdateMemberRoleDto, UpdateWorkspaceDto } from './dto/workspace.dto.js';
@@ -30,11 +32,24 @@ export class WorkspacesController {
   }
 
   /**
-   * Récupérer les données de l'espace de travail actif de l'utilisateur
+   * Lister tous les espaces de travail de l'utilisateur connecté (personnel + invité)
+   */
+  @Get()
+  async getUserWorkspaces(@CurrentUser('id') userId: string) {
+    return await this.workspacesService.getUserWorkspaces(userId);
+  }
+
+  /**
+   * Récupérer les données de l'espace de travail actif de l'utilisateur (avec filtre workspaceId optionnel)
    */
   @Get('current')
-  async getCurrentWorkspace(@CurrentUser('id') userId: string) {
-    return await this.workspacesService.getCurrentWorkspace(userId);
+  async getCurrentWorkspace(
+    @CurrentUser('id') userId: string,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
+  ) {
+    const workspaceId = queryWsId || headerWsId;
+    return await this.workspacesService.getCurrentWorkspace(userId, workspaceId);
   }
 
   /**
@@ -44,8 +59,11 @@ export class WorkspacesController {
   async updateCurrentWorkspace(
     @CurrentUser('id') userId: string,
     @Body() dto: UpdateWorkspaceDto,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
   ) {
-    return await this.workspacesService.updateCurrentWorkspace(userId, dto);
+    const workspaceId = queryWsId || headerWsId;
+    return await this.workspacesService.updateCurrentWorkspace(userId, dto, workspaceId);
   }
 
   /**
@@ -56,8 +74,11 @@ export class WorkspacesController {
   async inviteMember(
     @CurrentUser('id') userId: string,
     @Body() dto: InviteMemberDto,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
   ) {
-    return await this.workspacesService.inviteMember(userId, dto);
+    const workspaceId = queryWsId || headerWsId;
+    return await this.workspacesService.inviteMember(userId, dto, workspaceId);
   }
 
   /**

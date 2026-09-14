@@ -15,7 +15,7 @@ import { QrCodeType } from '@prisma/client';
 export class QrCodesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(userId: string, dto: CreateQrCodeDto) {
+  async create(userId: string, dto: CreateQrCodeDto, workspaceId?: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
@@ -56,9 +56,23 @@ export class QrCodesService {
       destinationUrl = dto.content.trim();
     }
 
-    const workspaceMember = await this.prisma.workspaceMember.findFirst({
-      where: { userId },
-    });
+    let targetWorkspaceId: string | null = null;
+    if (workspaceId) {
+      const membership = await this.prisma.workspaceMember.findUnique({
+        where: { userId_workspaceId: { userId, workspaceId } },
+      });
+      if (membership) {
+        targetWorkspaceId = membership.workspaceId;
+      }
+    }
+
+    if (!targetWorkspaceId) {
+      const defaultMembership = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWorkspaceId = defaultMembership?.workspaceId || null;
+    }
 
     let passwordHash: string | null = null;
     if (dto.password?.trim()) {
@@ -81,13 +95,32 @@ export class QrCodesService {
         logoUrl: dto.logoUrl || null,
         errorCorrection: dto.errorCorrection || 'M',
         userId,
-        workspaceId: workspaceMember?.workspaceId || null,
+        workspaceId: targetWorkspaceId,
       },
     });
   }
-  async findAll(userId: string) {
+
+  async findAll(userId: string, workspaceId?: string) {
+    let targetWsId = workspaceId;
+    if (!targetWsId) {
+      const member = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWsId = member?.workspaceId;
+    }
+
+    const whereClause = targetWsId
+      ? {
+          OR: [
+            { workspaceId: targetWsId },
+            { userId, workspaceId: null },
+          ],
+        }
+      : { userId };
+
     const qrCodes = await this.prisma.qrCode.findMany({
-      where: { userId },
+      where: whereClause,
       orderBy: { createdAt: 'desc' },
       include: {
         _count: {

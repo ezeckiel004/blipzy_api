@@ -11,6 +11,8 @@ import {
   Req,
   Res,
   UseGuards,
+  Headers,
+  Query,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { LinksService } from './links.service.js';
@@ -25,8 +27,13 @@ export class LinksController {
   @UseGuards(JwtAuthGuard)
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async create(@CurrentUser('id') userId: string, @Body() dto: CreateLinkDto) {
-    const link = await this.linksService.create(userId, dto);
+  async create(
+    @CurrentUser('id') userId: string,
+    @Body() dto: CreateLinkDto,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
+  ) {
+    const link = await this.linksService.create(userId, dto, queryWsId || headerWsId);
     return {
       message: 'Lien court créé avec succès !',
       link,
@@ -35,8 +42,12 @@ export class LinksController {
 
   @UseGuards(JwtAuthGuard)
   @Get()
-  async findAll(@CurrentUser('id') userId: string) {
-    const links = await this.linksService.findAll(userId);
+  async findAll(
+    @CurrentUser('id') userId: string,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
+  ) {
+    const links = await this.linksService.findAll(userId, queryWsId || headerWsId);
     return { links };
   }
 

@@ -16,7 +16,7 @@ export class LinksService {
   /**
    * Création d'un lien rapide avec respect des quotas par plan
    */
-  async create(userId: string, dto: CreateLinkDto) {
+  async create(userId: string, dto: CreateLinkDto, workspaceId?: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
@@ -59,10 +59,24 @@ export class LinksService {
       passwordHash = await bcrypt.hash(dto.password, 10);
     }
 
-    // Récupérer le premier workspace de l'utilisateur s'il existe
-    const workspaceMember = await this.prisma.workspaceMember.findFirst({
-      where: { userId },
-    });
+    // Récupérer le workspace cible ou le premier de l'utilisateur
+    let targetWorkspaceId: string | null = null;
+    if (workspaceId) {
+      const membership = await this.prisma.workspaceMember.findUnique({
+        where: { userId_workspaceId: { userId, workspaceId } },
+      });
+      if (membership) {
+        targetWorkspaceId = membership.workspaceId;
+      }
+    }
+
+    if (!targetWorkspaceId) {
+      const defaultMembership = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWorkspaceId = defaultMembership?.workspaceId || null;
+    }
 
     const link = await this.prisma.link.create({
       data: {
@@ -76,7 +90,7 @@ export class LinksService {
         utmMedium: dto.utmMedium || null,
         utmCampaign: dto.utmCampaign || null,
         userId,
-        workspaceId: workspaceMember?.workspaceId || null,
+        workspaceId: targetWorkspaceId,
       },
     });
 
@@ -84,11 +98,29 @@ export class LinksService {
   }
 
   /**
-   * Lister tous les liens de l'utilisateur
+   * Lister tous les liens de l'utilisateur ou de l'espace de travail actif
    */
-  async findAll(userId: string) {
+  async findAll(userId: string, workspaceId?: string) {
+    let targetWsId = workspaceId;
+    if (!targetWsId) {
+      const member = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWsId = member?.workspaceId;
+    }
+
+    const whereClause = targetWsId
+      ? {
+          OR: [
+            { workspaceId: targetWsId },
+            { userId, workspaceId: null },
+          ],
+        }
+      : { userId };
+
     const links = await this.prisma.link.findMany({
-      where: { userId },
+      where: whereClause,
       orderBy: { createdAt: 'desc' },
       include: {
         _count: {

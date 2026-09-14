@@ -15,6 +15,7 @@ import {
   UploadedFiles,
   UseGuards,
   UseInterceptors,
+  Headers,
 } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
@@ -51,8 +52,15 @@ export class FilesController {
     @CurrentUser('id') userId: string,
     @UploadedFile() file: any,
     @Body() dto: UploadFileDto,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
   ) {
-    const sharedFile = await this.filesService.upload(userId, file as UploadedFilePayload, dto);
+    const sharedFile = await this.filesService.upload(
+      userId,
+      file as UploadedFilePayload,
+      dto,
+      queryWsId || headerWsId,
+    );
     return {
       message: 'Fichier uploadé et partagé avec succès !',
       file: sharedFile,
@@ -78,8 +86,15 @@ export class FilesController {
     @CurrentUser('id') userId: string,
     @UploadedFiles() files: any[],
     @Body() dto: UploadAlbumDto,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
   ) {
-    const album = await this.filesService.uploadAlbum(userId, files as UploadedFilePayload[], dto);
+    const album = await this.filesService.uploadAlbum(
+      userId,
+      files as UploadedFilePayload[],
+      dto,
+      queryWsId || headerWsId,
+    );
     return {
       message: 'Album créé et partagé avec succès !',
       album,
@@ -102,8 +117,12 @@ export class FilesController {
    */
   @UseGuards(JwtAuthGuard)
   @Get()
-  async findAll(@CurrentUser('id') userId: string) {
-    const { files, albums } = await this.filesService.findAll(userId);
+  async findAll(
+    @CurrentUser('id') userId: string,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
+  ) {
+    const { files, albums } = await this.filesService.findAll(userId, queryWsId || headerWsId);
     return { files, albums };
   }
 

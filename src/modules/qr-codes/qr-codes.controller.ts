@@ -12,6 +12,7 @@ import {
   Req,
   Res,
   UseGuards,
+  Headers,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { QrCodesService } from './qr-codes.service.js';
@@ -26,8 +27,13 @@ export class QrCodesController {
   @UseGuards(JwtAuthGuard)
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  async create(@CurrentUser('id') userId: string, @Body() dto: CreateQrCodeDto) {
-    const qr = await this.qrCodesService.create(userId, dto);
+  async create(
+    @CurrentUser('id') userId: string,
+    @Body() dto: CreateQrCodeDto,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
+  ) {
+    const qr = await this.qrCodesService.create(userId, dto, queryWsId || headerWsId);
     return {
       message: 'QR Code créé avec succès !',
       qr,
@@ -37,8 +43,12 @@ export class QrCodesController {
 
   @UseGuards(JwtAuthGuard)
   @Get()
-  async findAll(@CurrentUser('id') userId: string) {
-    const qrCodes = await this.qrCodesService.findAll(userId);
+  async findAll(
+    @CurrentUser('id') userId: string,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
+  ) {
+    const qrCodes = await this.qrCodesService.findAll(userId, queryWsId || headerWsId);
     return { qrCodes };
   }
 

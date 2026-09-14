@@ -65,9 +65,9 @@ export class WorkspacesService {
   }
 
   /**
-   * Récupère l'espace de travail actif de l'utilisateur connecté avec quotas et membres
+   * Lister tous les espaces de travail dont l'utilisateur est membre (personnel + invité)
    */
-  async getCurrentWorkspace(userId: string) {
+  async getUserWorkspaces(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
     });
@@ -76,8 +76,7 @@ export class WorkspacesService {
       throw new NotFoundException('Utilisateur introuvable.');
     }
 
-    // Trouver le premier workspace dont l'utilisateur est membre
-    let membership = await this.prisma.workspaceMember.findFirst({
+    let memberships = await this.prisma.workspaceMember.findMany({
       where: { userId },
       include: {
         workspace: {
@@ -87,12 +86,10 @@ export class WorkspacesService {
                 user: {
                   select: {
                     id: true,
-                    email: true,
                     name: true,
-                    avatarUrl: true,
-                    role: true,
+                    email: true,
                     plan: true,
-                    createdAt: true,
+                    avatarUrl: true,
                   },
                 },
               },
@@ -100,9 +97,147 @@ export class WorkspacesService {
           },
         },
       },
+      orderBy: { createdAt: 'asc' },
     });
 
-    // Si aucun workspace n'existe pour cet utilisateur, on en crée un automatiquement
+    // Si l'utilisateur n'a aucun espace où il est OWNER, on lui en crée un personnel automatiquement
+    const hasOwnerWorkspace = memberships.some((m) => m.role === 'OWNER');
+    if (!hasOwnerWorkspace) {
+      const workspaceSlug = `${(user.name || 'mon-espace')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '-')}-${Math.random().toString(36).substring(2, 6)}`;
+      const personalWorkspace = await this.prisma.workspace.create({
+        data: {
+          name: user.name ? `Espace ${user.name}` : 'Mon Espace Personnel',
+          slug: workspaceSlug,
+        },
+      });
+      const newMembership = await this.prisma.workspaceMember.create({
+        data: {
+          userId: user.id,
+          workspaceId: personalWorkspace.id,
+          role: 'OWNER',
+        },
+        include: {
+          workspace: {
+            include: {
+              members: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      name: true,
+                      email: true,
+                      plan: true,
+                      avatarUrl: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      memberships.unshift(newMembership);
+    }
+
+    const workspaces = memberships.map((m: any) => {
+      const owner: any = m.workspace.members.find((mem: any) => mem.role === 'OWNER') || m.workspace.members[0];
+      const plan = (owner?.user?.plan || 'FREE').toUpperCase();
+      return {
+        id: m.workspace.id,
+        name: m.workspace.name,
+        slug: m.workspace.slug,
+        role: m.role,
+        isOwner: m.role === 'OWNER',
+        plan,
+        ownerName: owner?.user?.name || owner?.user?.email?.split('@')[0] || 'Inconnu',
+        ownerEmail: owner?.user?.email || '',
+        membersCount: m.workspace.members.length,
+        createdAt: m.workspace.createdAt,
+      };
+    });
+
+    return { workspaces };
+  }
+
+  /**
+   * Récupère l'espace de travail actif de l'utilisateur avec quotas, membres et liste des espaces
+   */
+  async getCurrentWorkspace(userId: string, workspaceId?: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur introuvable.');
+    }
+
+    let membership: any = null;
+
+    // 1. Si un workspaceId spécifique est demandé, vérifier l'adhésion de l'utilisateur
+    if (workspaceId) {
+      membership = await this.prisma.workspaceMember.findUnique({
+        where: {
+          userId_workspaceId: {
+            userId,
+            workspaceId,
+          },
+        },
+        include: {
+          workspace: {
+            include: {
+              members: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      email: true,
+                      name: true,
+                      avatarUrl: true,
+                      role: true,
+                      plan: true,
+                      createdAt: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+    }
+
+    // 2. Si non trouvé ou non spécifié, prendre le premier espace de l'utilisateur
+    if (!membership) {
+      membership = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+        include: {
+          workspace: {
+            include: {
+              members: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      email: true,
+                      name: true,
+                      avatarUrl: true,
+                      role: true,
+                      plan: true,
+                      createdAt: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+    }
+
+    // 3. Si aucun workspace n'existe pour cet utilisateur, on en crée un automatiquement
     if (!membership || !membership.workspace) {
       const workspaceSlug = `${(user.name || 'mon-espace')
         .toLowerCase()
@@ -147,8 +282,10 @@ export class WorkspacesService {
 
     const workspace = membership.workspace;
 
-    // Calcul des quotas d'équipe selon le plan de l'utilisateur connecté
-    const plan = (user.plan || 'FREE').toUpperCase();
+    // Résolution du plan effectif de l'espace (le plan est porté par le PROPRIÉTAIRE de l'espace)
+    const ownerMember = workspace.members.find((m: any) => m.role === 'OWNER');
+    const plan = (ownerMember?.user?.plan || user.plan || 'FREE').toUpperCase();
+
     let maxSeats = 1;
     let allowTeamManagement = false;
     let allowCustomDomain = false;
@@ -176,12 +313,40 @@ export class WorkspacesService {
       allowCustomBranding = true;
     }
 
-    // Récupérer le nombre de ressources associées
+    // Récupérer le nombre de ressources associées à cet espace de travail
     const [linksCount, qrCount, filesCount, formsCount] = await Promise.all([
-      this.prisma.link.count({ where: { userId } }),
-      this.prisma.qrCode.count({ where: { userId } }),
-      this.prisma.sharedFile.count({ where: { userId } }),
-      this.prisma.form.count({ where: { userId } }),
+      this.prisma.link.count({
+        where: {
+          OR: [
+            { workspaceId: workspace.id },
+            { userId: ownerMember?.userId || userId, workspaceId: null },
+          ],
+        },
+      }),
+      this.prisma.qrCode.count({
+        where: {
+          OR: [
+            { workspaceId: workspace.id },
+            { userId: ownerMember?.userId || userId, workspaceId: null },
+          ],
+        },
+      }),
+      this.prisma.sharedFile.count({
+        where: {
+          OR: [
+            { workspaceId: workspace.id },
+            { userId: ownerMember?.userId || userId, workspaceId: null },
+          ],
+        },
+      }),
+      this.prisma.form.count({
+        where: {
+          OR: [
+            { workspaceId: workspace.id },
+            { userId: ownerMember?.userId || userId, workspaceId: null },
+          ],
+        },
+      }),
     ]);
 
     // Formater la liste des membres
@@ -198,6 +363,9 @@ export class WorkspacesService {
       isOwner: m.role === 'OWNER',
     }));
 
+    // Récupérer tous les espaces de travail de l'utilisateur pour le sélecteur
+    const { workspaces } = await this.getUserWorkspaces(userId);
+
     return {
       workspace: {
         id: workspace.id,
@@ -208,6 +376,7 @@ export class WorkspacesService {
       },
       plan,
       currentUserRole: membership.role,
+      isOwner: membership.role === 'OWNER',
       features: {
         maxSeats,
         usedSeats: formattedMembers.length,
@@ -222,17 +391,46 @@ export class WorkspacesService {
         formsCount,
       },
       members: formattedMembers,
+      workspaces: workspaces.map((w: any) => ({
+        ...w,
+        isActive: w.id === workspace.id,
+      })),
     };
   }
 
   /**
    * Mise à jour des informations de l'espace de travail
    */
-  async updateCurrentWorkspace(userId: string, dto: UpdateWorkspaceDto) {
-    const membership = await this.prisma.workspaceMember.findFirst({
-      where: { userId },
-      include: { workspace: true, user: true },
-    });
+  async updateCurrentWorkspace(userId: string, dto: UpdateWorkspaceDto, workspaceId?: string) {
+    let membership: any = null;
+    if (workspaceId) {
+      membership = await this.prisma.workspaceMember.findUnique({
+        where: { userId_workspaceId: { userId, workspaceId } },
+        include: {
+          workspace: {
+            include: {
+              members: { include: { user: true } },
+            },
+          },
+          user: true,
+        },
+      });
+    }
+
+    if (!membership) {
+      membership = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+        include: {
+          workspace: {
+            include: {
+              members: { include: { user: true } },
+            },
+          },
+          user: true,
+        },
+      });
+    }
 
     if (!membership) {
       throw new NotFoundException('Espace de travail introuvable.');
@@ -244,10 +442,11 @@ export class WorkspacesService {
       );
     }
 
-    const plan = (membership.user.plan || 'FREE').toUpperCase();
+    const ownerMember = membership.workspace.members.find((m: any) => m.role === 'OWNER');
+    const effectivePlan = (ownerMember?.user?.plan || membership.user.plan || 'FREE').toUpperCase();
 
     // Vérification de la restriction du nom de domaine personnalisé (Réservé au plan BUSINESS)
-    if (dto.customDomain && plan !== 'BUSINESS') {
+    if (dto.customDomain && effectivePlan !== 'BUSINESS') {
       throw new ForbiddenException(
         'Le nom de domaine personnalisé est réservé exclusivement aux abonnés du forfait Business.',
       );
@@ -280,7 +479,7 @@ export class WorkspacesService {
   /**
    * Inviter un collaborateur dans l'espace de travail
    */
-  async inviteMember(userId: string, dto: InviteMemberDto) {
+  async inviteMember(userId: string, dto: InviteMemberDto, workspaceId?: string) {
     const currentUser = await this.prisma.user.findUnique({
       where: { id: userId },
     });
@@ -289,16 +488,33 @@ export class WorkspacesService {
       throw new NotFoundException('Utilisateur introuvable.');
     }
 
-    const membership = await this.prisma.workspaceMember.findFirst({
-      where: { userId },
-      include: {
-        workspace: {
-          include: {
-            members: true,
+    let membership: any = null;
+    if (workspaceId) {
+      membership = await this.prisma.workspaceMember.findUnique({
+        where: { userId_workspaceId: { userId, workspaceId } },
+        include: {
+          workspace: {
+            include: {
+              members: { include: { user: true } },
+            },
           },
         },
-      },
-    });
+      });
+    }
+
+    if (!membership) {
+      membership = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+        include: {
+          workspace: {
+            include: {
+              members: { include: { user: true } },
+            },
+          },
+        },
+      });
+    }
 
     if (!membership) {
       throw new NotFoundException('Espace de travail introuvable.');
@@ -310,9 +526,10 @@ export class WorkspacesService {
       );
     }
 
-    const plan = (currentUser.plan || 'FREE').toUpperCase();
+    const ownerMember = membership.workspace.members.find((m: any) => m.role === 'OWNER');
+    const plan = (ownerMember?.user?.plan || currentUser.plan || 'FREE').toUpperCase();
 
-    // RÈGLE MÉTIER BLIPZY : Selon le plan de la personne connectée
+    // RÈGLE MÉTIER BLIPZY : Selon le plan de l'espace (porté par son propriétaire)
     if (plan === 'FREE' || plan === 'STARTER') {
       throw new ForbiddenException(
         "La gestion d'équipe et l'invitation de collaborateurs sont disponibles à partir du forfait Pro (2 membres) et Business (3+ membres). Veuillez mettre à niveau votre forfait.",
@@ -404,14 +621,6 @@ export class WorkspacesService {
    * Retirer un membre de l'espace de travail
    */
   async removeMember(userId: string, memberId: string) {
-    const callerMembership = await this.prisma.workspaceMember.findFirst({
-      where: { userId },
-    });
-
-    if (!callerMembership || (callerMembership.role !== 'OWNER' && callerMembership.role !== 'ADMIN')) {
-      throw new ForbiddenException("Vous n'avez pas l'autorisation de retirer un membre.");
-    }
-
     const targetMembership = await this.prisma.workspaceMember.findUnique({
       where: { id: memberId },
     });
@@ -422,6 +631,19 @@ export class WorkspacesService {
 
     if (targetMembership.role === 'OWNER') {
       throw new BadRequestException("Impossible de retirer le propriétaire principal de l'espace.");
+    }
+
+    const callerMembership = await this.prisma.workspaceMember.findUnique({
+      where: {
+        userId_workspaceId: {
+          userId,
+          workspaceId: targetMembership.workspaceId,
+        },
+      },
+    });
+
+    if (!callerMembership || (callerMembership.role !== 'OWNER' && callerMembership.role !== 'ADMIN')) {
+      throw new ForbiddenException("Vous n'avez pas l'autorisation de retirer un membre de cet espace.");
     }
 
     await this.prisma.workspaceMember.delete({
@@ -437,14 +659,6 @@ export class WorkspacesService {
    * Modifier le rôle d'un membre
    */
   async updateMemberRole(userId: string, memberId: string, dto: UpdateMemberRoleDto) {
-    const callerMembership = await this.prisma.workspaceMember.findFirst({
-      where: { userId },
-    });
-
-    if (!callerMembership || callerMembership.role !== 'OWNER') {
-      throw new ForbiddenException('Seul le propriétaire peut modifier les rôles des membres.');
-    }
-
     const targetMembership = await this.prisma.workspaceMember.findUnique({
       where: { id: memberId },
     });
@@ -455,6 +669,19 @@ export class WorkspacesService {
 
     if (targetMembership.role === 'OWNER') {
       throw new BadRequestException('Le rôle du propriétaire ne peut pas être modifié.');
+    }
+
+    const callerMembership = await this.prisma.workspaceMember.findUnique({
+      where: {
+        userId_workspaceId: {
+          userId,
+          workspaceId: targetMembership.workspaceId,
+        },
+      },
+    });
+
+    if (!callerMembership || callerMembership.role !== 'OWNER') {
+      throw new ForbiddenException('Seul le propriétaire peut modifier les rôles des membres.');
     }
 
     const updated = await this.prisma.workspaceMember.update({

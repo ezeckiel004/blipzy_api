@@ -111,7 +111,7 @@ export class FilesService {
   /**
    * Upload et création d'un fichier partagé
    */
-  async upload(userId: string, file: UploadedFilePayload, dto: UploadFileDto) {
+  async upload(userId: string, file: UploadedFilePayload, dto: UploadFileDto, workspaceId?: string) {
     if (!file) {
       throw new BadRequestException('Aucun fichier fourni pour l’upload.');
     }
@@ -167,24 +167,37 @@ export class FilesService {
       slug = await this.generateUniqueSlug();
     }
 
-    // 5. Mot de passe
+    // 5. Nettoyage du nom de fichier et extraction de l'extension
+    const originalName = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const ext = path.extname(originalName).replace('.', '').toLowerCase() || 'bin';
+
+    // 6. Hash du mot de passe si activé
     let passwordHash: string | null = null;
-    if (dto.password && dto.password.trim().length > 0) {
+    if (dto.password?.trim()) {
       passwordHash = await bcrypt.hash(dto.password.trim(), 10);
     }
 
-    // 6. Extraction de l'extension et clé R2
-    const originalName = Buffer.from(file.originalname, 'latin1').toString('utf8'); // Handle UTF-8 file names
-    const ext = path.extname(originalName).replace('.', '').toLowerCase() || 'bin';
+    // 7. Construction de la clé de stockage Cloudflare R2
     const storageKey = `files/${userId}/${slug}-${Date.now()}.${ext}`;
 
     // 7. Envoi vers Cloudflare R2 (avec fallback local)
     const uploadResult = await this.r2Storage.uploadFile(storageKey, file.buffer, file.mimetype);
 
     // 8. Récupération du workspace
-    const workspaceMember = await this.prisma.workspaceMember.findFirst({
-      where: { userId },
-    });
+    let targetWorkspaceId: string | null = null;
+    if (workspaceId) {
+      const membership = await this.prisma.workspaceMember.findUnique({
+        where: { userId_workspaceId: { userId, workspaceId } },
+      });
+      if (membership) targetWorkspaceId = membership.workspaceId;
+    }
+    if (!targetWorkspaceId) {
+      const defaultMembership = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWorkspaceId = defaultMembership?.workspaceId || null;
+    }
 
     // 9. Enregistrement en base
     const sharedFile = await this.prisma.sharedFile.create({
@@ -201,7 +214,7 @@ export class FilesService {
         expiresAt,
         maxDownloads: dto.maxDownloads || null,
         userId,
-        workspaceId: workspaceMember?.workspaceId || null,
+        workspaceId: targetWorkspaceId,
       },
     });
 
@@ -211,7 +224,7 @@ export class FilesService {
   /**
    * Upload et création d'un album multi-fichiers
    */
-  async uploadAlbum(userId: string, files: UploadedFilePayload[], dto: UploadAlbumDto) {
+  async uploadAlbum(userId: string, files: UploadedFilePayload[], dto: UploadAlbumDto, workspaceId?: string) {
     if (!files || files.length === 0) {
       throw new BadRequestException('Veuillez sélectionner au moins un fichier pour cet album.');
     }
@@ -276,9 +289,20 @@ export class FilesService {
       passwordHash = await bcrypt.hash(dto.password.trim(), 10);
     }
 
-    const workspaceMember = await this.prisma.workspaceMember.findFirst({
-      where: { userId },
-    });
+    let targetWorkspaceId: string | null = null;
+    if (workspaceId) {
+      const membership = await this.prisma.workspaceMember.findUnique({
+        where: { userId_workspaceId: { userId, workspaceId } },
+      });
+      if (membership) targetWorkspaceId = membership.workspaceId;
+    }
+    if (!targetWorkspaceId) {
+      const defaultMembership = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWorkspaceId = defaultMembership?.workspaceId || null;
+    }
 
     const album = await this.prisma.sharedAlbum.create({
       data: {
@@ -289,7 +313,7 @@ export class FilesService {
         expiresAt,
         maxDownloads: dto.maxDownloads || null,
         userId,
-        workspaceId: workspaceMember?.workspaceId || null,
+        workspaceId: targetWorkspaceId,
       },
     });
 
@@ -316,7 +340,7 @@ export class FilesService {
           expiresAt,
           maxDownloads: null,
           userId,
-          workspaceId: workspaceMember?.workspaceId || null,
+          workspaceId: targetWorkspaceId,
           albumId: album.id,
         },
       });
@@ -346,10 +370,37 @@ export class FilesService {
   /**
    * Lister tous les fichiers et albums partagés de l'utilisateur
    */
-  async findAll(userId: string) {
+  async findAll(userId: string, workspaceId?: string) {
+    let targetWsId = workspaceId;
+    if (!targetWsId) {
+      const member = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWsId = member?.workspaceId;
+    }
+
+    const fileWhere = targetWsId
+      ? {
+          OR: [
+            { workspaceId: targetWsId, albumId: null },
+            { userId, workspaceId: null, albumId: null },
+          ],
+        }
+      : { userId, albumId: null };
+
+    const albumWhere = targetWsId
+      ? {
+          OR: [
+            { workspaceId: targetWsId },
+            { userId, workspaceId: null },
+          ],
+        }
+      : { userId };
+
     const [files, albums] = await Promise.all([
       this.prisma.sharedFile.findMany({
-        where: { userId, albumId: null },
+        where: fileWhere,
         orderBy: { createdAt: 'desc' },
         include: {
           _count: {
@@ -358,7 +409,7 @@ export class FilesService {
         },
       }),
       this.prisma.sharedAlbum.findMany({
-        where: { userId },
+        where: albumWhere,
         orderBy: { createdAt: 'desc' },
         include: {
           files: true,

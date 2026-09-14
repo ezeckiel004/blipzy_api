@@ -56,6 +56,7 @@ export class AnalyticsService {
   async getOverview(
     userId: string,
     period: 'today' | '7d' | '30d' | '90d' = '7d',
+    workspaceId?: string,
   ): Promise<OverviewAnalyticsResponse> {
     const now = new Date();
     let days = 7;
@@ -65,25 +66,43 @@ export class AnalyticsService {
 
     const startDate = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 
+    let targetWsId = workspaceId;
+    if (!targetWsId) {
+      const member = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWsId = member?.workspaceId;
+    }
+
+    const whereClause = targetWsId
+      ? {
+          OR: [
+            { workspaceId: targetWsId },
+            { userId, workspaceId: null },
+          ],
+        }
+      : { userId };
+
     // 1. Fetch counts & totals across the 4 pillars
     const [links, qrCodes, files, forms] = await Promise.all([
       this.prisma.link.findMany({
-        where: { userId },
+        where: whereClause,
         select: { id: true, title: true, slug: true, clicks: true, createdAt: true },
         orderBy: { clicks: 'desc' },
       }),
       this.prisma.qrCode.findMany({
-        where: { userId },
+        where: whereClause,
         select: { id: true, title: true, slug: true, scans: true, createdAt: true },
         orderBy: { scans: 'desc' },
       }),
       this.prisma.sharedFile.findMany({
-        where: { userId },
+        where: whereClause,
         select: { id: true, title: true, slug: true, downloadsCount: true, viewsCount: true, createdAt: true },
         orderBy: { downloadsCount: 'desc' },
       }),
       this.prisma.form.findMany({
-        where: { userId },
+        where: whereClause,
         select: { id: true, title: true, slug: true, submissionsCount: true, viewsCount: true, createdAt: true },
         orderBy: { submissionsCount: 'desc' },
       }),

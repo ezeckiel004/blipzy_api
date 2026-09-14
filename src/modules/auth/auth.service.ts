@@ -54,6 +54,30 @@ export class AuthService {
           },
         });
 
+        // S'assurer que l'utilisateur dispose également de son propre espace de travail personnel
+        const ownWorkspace = await this.prisma.workspaceMember.findFirst({
+          where: { userId: existing.id, role: 'OWNER' },
+        });
+
+        if (!ownWorkspace) {
+          const workspaceSlug = `${(dto.name || existing.name || 'mon-espace')
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '-')}-${Math.random().toString(36).substring(2, 6)}`;
+          const personalWorkspace = await this.prisma.workspace.create({
+            data: {
+              name: dto.name ? `Espace ${dto.name}` : 'Mon Espace Personnel',
+              slug: workspaceSlug,
+            },
+          });
+          await this.prisma.workspaceMember.create({
+            data: {
+              userId: existing.id,
+              workspaceId: personalWorkspace.id,
+              role: 'OWNER',
+            },
+          });
+        }
+
         const tokens = await this.generateTokens({
           sub: updatedUser.id,
           email: updatedUser.email,

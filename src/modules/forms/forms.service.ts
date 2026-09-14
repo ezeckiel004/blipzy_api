@@ -59,7 +59,7 @@ export class FormsService {
   /**
    * Créer un formulaire
    */
-  async create(userId: string, dto: CreateFormDto) {
+  async create(userId: string, dto: CreateFormDto, workspaceId?: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
@@ -94,9 +94,20 @@ export class FormsService {
       slug = await this.generateUniqueSlug();
     }
 
-    const workspaceMember = await this.prisma.workspaceMember.findFirst({
-      where: { userId },
-    });
+    let targetWorkspaceId: string | null = null;
+    if (workspaceId) {
+      const membership = await this.prisma.workspaceMember.findUnique({
+        where: { userId_workspaceId: { userId, workspaceId } },
+      });
+      if (membership) targetWorkspaceId = membership.workspaceId;
+    }
+    if (!targetWorkspaceId) {
+      const defaultMembership = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWorkspaceId = defaultMembership?.workspaceId || null;
+    }
 
     const rawFields = Array.isArray(dto.fieldsConfig) ? dto.fieldsConfig : [];
     const sanitizedFields = rawFields.map((f: any, idx: number) => ({
@@ -120,7 +131,7 @@ export class FormsService {
         redirectUrl: dto.redirectUrl?.trim() || null,
         isPublished: dto.isPublished !== undefined ? dto.isPublished : true,
         userId,
-        workspaceId: workspaceMember?.workspaceId || null,
+        workspaceId: targetWorkspaceId,
       },
     });
 
@@ -128,11 +139,29 @@ export class FormsService {
   }
 
   /**
-   * Lister tous les formulaires de l'utilisateur
+   * Lister tous les formulaires de l'utilisateur ou de l'espace de travail
    */
-  async findAll(userId: string) {
+  async findAll(userId: string, workspaceId?: string) {
+    let targetWsId = workspaceId;
+    if (!targetWsId) {
+      const member = await this.prisma.workspaceMember.findFirst({
+        where: { userId },
+        orderBy: { createdAt: 'asc' },
+      });
+      targetWsId = member?.workspaceId;
+    }
+
+    const whereClause = targetWsId
+      ? {
+          OR: [
+            { workspaceId: targetWsId },
+            { userId, workspaceId: null },
+          ],
+        }
+      : { userId };
+
     return await this.prisma.form.findMany({
-      where: { userId },
+      where: whereClause,
       orderBy: { createdAt: 'desc' },
       include: {
         _count: {
