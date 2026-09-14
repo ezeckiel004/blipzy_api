@@ -329,10 +329,13 @@ export class WorkspacesService {
 
     const targetEmail = dto.email.toLowerCase().trim();
 
-    // Vérifier si l'utilisateur à inviter a déjà un compte
-    let invitedUser = await this.prisma.user.findUnique({
+    // Vérifier si l'utilisateur à inviter a déjà un compte avec mot de passe
+    const existingUser = await this.prisma.user.findUnique({
       where: { email: targetEmail },
     });
+    const hasPassword = Boolean(existingUser && existingUser.passwordHash);
+
+    let invitedUser = existingUser;
 
     if (!invitedUser) {
       // Création d'un profil utilisateur invité
@@ -371,8 +374,14 @@ export class WorkspacesService {
       },
     });
 
-    // Envoi de l'email d'invitation
-    this.sendInvitationEmail(targetEmail, currentUser.name || currentUser.email, membership.workspace.name, dto.role).catch(() => {});
+    // Envoi de l'email d'invitation avec URL adaptée (register si pas de mot de passe, login si compte existant)
+    this.sendInvitationEmail(
+      targetEmail,
+      currentUser.name || currentUser.email,
+      membership.workspace.name,
+      dto.role,
+      hasPassword,
+    ).catch(() => {});
 
     return {
       message: `Invitation envoyée avec succès à ${targetEmail}.`,
@@ -465,8 +474,21 @@ export class WorkspacesService {
     inviterName: string,
     workspaceName: string,
     role: string,
+    hasPassword = false,
   ) {
     const appUrl = process.env.FRONTEND_URL || 'https://blipzy-ecru.vercel.app';
+    const destinationUrl = hasPassword
+      ? `${appUrl}/login?email=${encodeURIComponent(to)}`
+      : `${appUrl}/register?email=${encodeURIComponent(to)}&invited=true&workspace=${encodeURIComponent(workspaceName)}`;
+
+    const ctaText = hasPassword
+      ? "Se connecter et rejoindre l'espace →"
+      : "Définir mon mot de passe et rejoindre →";
+
+    const instructions = hasPassword
+      ? "Connectez-vous avec vos identifiants existants pour accéder directement au tableau de bord de cet espace."
+      : "Comme vous n'avez pas encore de compte, définissez simplement votre mot de passe pour activer votre accès collaborateur en quelques secondes.";
+
     const html = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #080B12; color: #F5F7FA; padding: 40px 20px;">
         <div style="max-width: 540px; margin: 0 auto; background-color: #0D1320; border: 1px solid #263247; border-radius: 20px; padding: 32px;">
@@ -475,9 +497,12 @@ export class WorkspacesService {
           <p style="color: #94A3B8; font-size: 14px; line-height: 1.6;">
             <strong>${inviterName}</strong> vous a invité à rejoindre l'espace de travail <strong>${workspaceName}</strong> sur Blipzy en tant que <strong>${role}</strong>.
           </p>
+          <p style="color: #64748B; font-size: 13px; line-height: 1.5; margin: 12px 0 20px 0;">
+            ${instructions}
+          </p>
           <div style="margin: 28px 0; text-align: center;">
-            <a href="${appUrl}/login" style="background-color: #2F6FFF; color: #FFFFFF; text-decoration: none; padding: 12px 28px; border-radius: 9999px; font-weight: 600; font-size: 14px; display: inline-block;">
-              Rejoindre l'espace →
+            <a href="${destinationUrl}" style="background-color: #2F6FFF; color: #FFFFFF; text-decoration: none; padding: 13px 30px; border-radius: 9999px; font-weight: 700; font-size: 14px; display: inline-block;">
+              ${ctaText}
             </a>
           </div>
           <hr style="border: none; border-top: 1px solid #1B2535; margin: 24px 0;" />
@@ -492,7 +517,7 @@ export class WorkspacesService {
       to,
       subject: `Invitation à rejoindre ${workspaceName} sur Blipzy ⚡`,
       html,
-      text: `${inviterName} vous a invité à rejoindre l'espace de travail ${workspaceName} sur Blipzy en tant que ${role}. Rendez-vous sur : ${appUrl}/login`,
+      text: `${inviterName} vous a invité à rejoindre l'espace de travail ${workspaceName} sur Blipzy en tant que ${role}.\n${instructions}\nLien : ${destinationUrl}`,
     });
   }
 }

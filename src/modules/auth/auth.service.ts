@@ -45,7 +45,7 @@ export class AuthService {
       if (!existing.passwordHash) {
         const saltRounds = 12;
         const passwordHash = await bcrypt.hash(dto.password, saltRounds);
-        await this.prisma.user.update({
+        const updatedUser = await this.prisma.user.update({
           where: { id: existing.id },
           data: {
             passwordHash,
@@ -54,9 +54,23 @@ export class AuthService {
           },
         });
 
+        const tokens = await this.generateTokens(updatedUser.id, updatedUser.email, updatedUser.role);
+        await this.updateRefreshTokenHash(updatedUser.id, tokens.refreshToken);
+
         return {
-          message: 'Votre compte a été activé avec succès ! Vous pouvez maintenant vous connecter pour accéder à votre espace de travail.',
+          message: 'Votre compte a été activé avec succès ! Bienvenue dans votre espace de travail.',
           email,
+          user: {
+            id: updatedUser.id,
+            email: updatedUser.email,
+            name: updatedUser.name,
+            role: updatedUser.role,
+            plan: updatedUser.plan,
+            isEmailVerified: updatedUser.isEmailVerified,
+            avatarUrl: updatedUser.avatarUrl,
+            createdAt: updatedUser.createdAt,
+          },
+          tokens,
         };
       }
 
