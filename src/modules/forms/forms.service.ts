@@ -175,9 +175,20 @@ export class FormsService {
    * Détails d'un formulaire et ses réponses avec statistiques
    */
   async findOne(userId: string, id: string) {
+    const trimmedId = (id || '').trim();
     const form = await this.prisma.form.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
       include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
         submissions: {
           orderBy: { createdAt: 'desc' },
           take: 500,
@@ -187,6 +198,13 @@ export class FormsService {
 
     if (!form) {
       throw new NotFoundException('Formulaire introuvable.');
+    }
+
+    const isDirectOwner = form.userId === userId;
+    const isMember = form.workspace?.members.some((m) => m.userId === userId);
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas accès à ce formulaire.");
     }
 
     // Statistiques par jour sur les 7 derniers jours
@@ -228,12 +246,34 @@ export class FormsService {
    * Mettre à jour un formulaire
    */
   async update(userId: string, id: string, dto: UpdateFormDto) {
+    const trimmedId = (id || '').trim();
     const form = await this.prisma.form.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
+      include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
+      },
     });
 
     if (!form) {
       throw new NotFoundException('Formulaire introuvable.');
+    }
+
+    const isDirectOwner = form.userId === userId;
+    const isMember = form.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'EDITOR'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour modifier ce formulaire.");
     }
 
     let sanitizedFields = form.fieldsConfig;
@@ -251,7 +291,7 @@ export class FormsService {
     }
 
     return await this.prisma.form.update({
-      where: { id },
+      where: { id: form.id },
       data: {
         title: dto.title !== undefined ? dto.title.trim() : form.title,
         description: dto.description !== undefined ? dto.description?.trim() || null : form.description,
@@ -268,15 +308,37 @@ export class FormsService {
    * Supprimer un formulaire
    */
   async delete(userId: string, id: string) {
+    const trimmedId = (id || '').trim();
     const form = await this.prisma.form.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
+      include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
+      },
     });
 
     if (!form) {
       throw new NotFoundException('Formulaire introuvable.');
     }
 
-    await this.prisma.form.delete({ where: { id } });
+    const isDirectOwner = form.userId === userId;
+    const isMember = form.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour supprimer ce formulaire.");
+    }
+
+    await this.prisma.form.delete({ where: { id: form.id } });
     return { message: 'Formulaire supprimé avec succès.' };
   }
 
@@ -414,9 +476,20 @@ export class FormsService {
    * Exporter toutes les réponses d'un formulaire au format CSV
    */
   async exportCsv(userId: string, id: string): Promise<{ filename: string; csv: string }> {
+    const trimmedId = (id || '').trim();
     const form = await this.prisma.form.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
       include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
         submissions: {
           orderBy: { createdAt: 'desc' },
         },
@@ -425,6 +498,13 @@ export class FormsService {
 
     if (!form) {
       throw new NotFoundException('Formulaire introuvable.');
+    }
+
+    const isDirectOwner = form.userId === userId;
+    const isMember = form.workspace?.members.some((m) => m.userId === userId);
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas accès à ce formulaire.");
     }
 
     const fields = (form.fieldsConfig as unknown as FormFieldDefinition[]) || [];

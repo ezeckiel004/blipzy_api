@@ -457,9 +457,20 @@ export class FilesService {
    * Détail d'un fichier pour le propriétaire avec historique et agrégation de statistiques
    */
   async findOne(userId: string, id: string) {
+    const trimmedId = (id || '').trim();
     const file = await this.prisma.sharedFile.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
       include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
         downloads: {
           orderBy: { createdAt: 'desc' },
           take: 500,
@@ -469,6 +480,13 @@ export class FilesService {
 
     if (!file) {
       throw new NotFoundException('Fichier introuvable.');
+    }
+
+    const isDirectOwner = file.userId === userId;
+    const isMember = file.workspace?.members.some((m) => m.userId === userId);
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas accès à ce fichier.");
     }
 
     const totalDownloads = file.downloadsCount;
@@ -550,12 +568,34 @@ export class FilesService {
    * Mise à jour d'un fichier
    */
   async update(userId: string, id: string, dto: UpdateFileDto) {
+    const trimmedId = (id || '').trim();
     const file = await this.prisma.sharedFile.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
+      include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
+      },
     });
 
     if (!file) {
       throw new NotFoundException('Fichier introuvable.');
+    }
+
+    const isDirectOwner = file.userId === userId;
+    const isMember = file.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'EDITOR'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour modifier ce fichier.");
     }
 
     let passwordHash = file.passwordHash;
@@ -568,7 +608,7 @@ export class FilesService {
     }
 
     const updated = await this.prisma.sharedFile.update({
-      where: { id },
+      where: { id: file.id },
       data: {
         title: dto.title !== undefined ? dto.title.trim() : file.title,
         passwordHash,
@@ -588,9 +628,20 @@ export class FilesService {
    * Détails d'un album pour le propriétaire avec ses fichiers et statistiques
    */
   async getAlbum(userId: string, id: string) {
+    const trimmedId = (id || '').trim();
     const album = await this.prisma.sharedAlbum.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
       include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
         files: {
           orderBy: { createdAt: 'asc' },
         },
@@ -603,6 +654,13 @@ export class FilesService {
 
     if (!album) {
       throw new NotFoundException('Album introuvable.');
+    }
+
+    const isDirectOwner = album.userId === userId;
+    const isMember = album.workspace?.members.some((m) => m.userId === userId);
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas accès à cet album.");
     }
 
     return {
@@ -631,15 +689,35 @@ export class FilesService {
    * Mise à jour des métadonnées d'un album (titre, description, mot de passe, expiration, limite)
    */
   async updateAlbum(userId: string, id: string, dto: UpdateAlbumDto) {
+    const trimmedId = (id || '').trim();
     const album = await this.prisma.sharedAlbum.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
       include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
         files: true,
       },
     });
 
     if (!album) {
       throw new NotFoundException('Album introuvable.');
+    }
+
+    const isDirectOwner = album.userId === userId;
+    const isMember = album.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'EDITOR'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour modifier cet album.");
     }
 
     let passwordHash = album.passwordHash;
@@ -652,7 +730,7 @@ export class FilesService {
     }
 
     const updated = await this.prisma.sharedAlbum.update({
-      where: { id },
+      where: { id: album.id },
       data: {
         title: dto.title !== undefined ? dto.title.trim() : album.title,
         description: dto.description !== undefined ? (dto.description ? dto.description.trim() : null) : album.description,
@@ -693,13 +771,35 @@ export class FilesService {
    * Suppression d'un album et de tous ses fichiers
    */
   async deleteAlbum(userId: string, id: string) {
+    const trimmedId = (id || '').trim();
     const album = await this.prisma.sharedAlbum.findFirst({
-      where: { id, userId },
-      include: { files: true },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
+      include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
+        files: true,
+      },
     });
 
     if (!album) {
       throw new NotFoundException('Album introuvable.');
+    }
+
+    const isDirectOwner = album.userId === userId;
+    const isMember = album.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour supprimer cet album.");
     }
 
     for (const f of album.files) {
@@ -707,7 +807,7 @@ export class FilesService {
     }
 
     await this.prisma.sharedAlbum.delete({
-      where: { id },
+      where: { id: album.id },
     });
 
     return { message: 'Album et ses fichiers supprimés avec succès.' };
@@ -717,12 +817,34 @@ export class FilesService {
    * Suppression d'un fichier et de son stockage R2
    */
   async delete(userId: string, id: string) {
+    const trimmedId = (id || '').trim();
     const file = await this.prisma.sharedFile.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
+      include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
+      },
     });
 
     if (!file) {
       throw new NotFoundException('Fichier introuvable.');
+    }
+
+    const isDirectOwner = file.userId === userId;
+    const isMember = file.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour supprimer ce fichier.");
     }
 
     // Supprimer physiquement de Cloudflare R2 ou disque
@@ -730,7 +852,7 @@ export class FilesService {
 
     // Supprimer de la base
     await this.prisma.sharedFile.delete({
-      where: { id },
+      where: { id: file.id },
     });
 
     return { message: 'Fichier supprimé avec succès.' };

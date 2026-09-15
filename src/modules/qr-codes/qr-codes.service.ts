@@ -139,9 +139,20 @@ export class QrCodesService {
   }
 
   async findOneWithAnalytics(userId: string, id: string) {
+    const trimmedId = (id || '').trim();
     const qr = await this.prisma.qrCode.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
       include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
         analytics: {
           orderBy: { createdAt: 'desc' },
           take: 100,
@@ -151,6 +162,13 @@ export class QrCodesService {
 
     if (!qr) {
       throw new NotFoundException('QR code introuvable.');
+    }
+
+    const isDirectOwner = qr.userId === userId;
+    const isMember = qr.workspace?.members.some((m) => m.userId === userId);
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas accès à ce QR code.");
     }
 
     const { passwordHash, ...qrSafe } = qr;
@@ -203,12 +221,44 @@ export class QrCodesService {
   }
 
   async update(userId: string, id: string, dto: UpdateQrCodeDto) {
+    const trimmedId = (id || '').trim();
     const qr = await this.prisma.qrCode.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
+      include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
+      },
     });
 
     if (!qr) {
       throw new NotFoundException('QR code introuvable.');
+    }
+
+    const isDirectOwner = qr.userId === userId;
+    const isMember = qr.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN' || m.role === 'EDITOR'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour modifier ce QR code.");
+    }
+
+    // Si le slug est modifié, vérifier qu'il est unique
+    if (dto.slug && dto.slug !== qr.slug) {
+      const existing = await this.prisma.qrCode.findUnique({
+        where: { slug: dto.slug },
+      });
+      if (existing) {
+        throw new ConflictException('Ce slug de QR code est déjà utilisé.');
+      }
     }
 
     let passwordHashUpdate: string | null | undefined = undefined;
@@ -221,9 +271,10 @@ export class QrCodesService {
     }
 
     const updated = await this.prisma.qrCode.update({
-      where: { id },
+      where: { id: qr.id },
       data: {
         ...(dto.title !== undefined && { title: dto.title.trim() }),
+        ...(dto.slug !== undefined && { slug: dto.slug.trim() }),
         ...(dto.content !== undefined && { content: dto.content.trim() }),
         ...(dto.destinationUrl !== undefined && { destinationUrl: dto.destinationUrl.trim() }),
         ...(dto.isActive !== undefined && { isActive: dto.isActive }),
@@ -245,16 +296,38 @@ export class QrCodesService {
   }
 
   async delete(userId: string, id: string) {
+    const trimmedId = (id || '').trim();
     const qr = await this.prisma.qrCode.findFirst({
-      where: { id, userId },
+      where: {
+        OR: [
+          { id: trimmedId },
+          { slug: trimmedId },
+        ],
+      },
+      include: {
+        workspace: {
+          include: {
+            members: true,
+          },
+        },
+      },
     });
 
     if (!qr) {
       throw new NotFoundException('QR code introuvable.');
     }
 
+    const isDirectOwner = qr.userId === userId;
+    const isMember = qr.workspace?.members.some(
+      (m) => m.userId === userId && (m.role === 'OWNER' || m.role === 'ADMIN'),
+    );
+
+    if (!isDirectOwner && !isMember) {
+      throw new ForbiddenException("Vous n'avez pas les droits pour supprimer ce QR code.");
+    }
+
     await this.prisma.qrCode.delete({
-      where: { id },
+      where: { id: qr.id },
     });
 
     return { message: 'QR code supprimé avec succès.' };
