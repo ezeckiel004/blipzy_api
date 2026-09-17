@@ -148,6 +148,8 @@ export class WorkspacesService {
         id: m.workspace.id,
         name: m.workspace.name,
         slug: m.workspace.slug,
+        logoUrl: m.workspace.logoUrl || null,
+        brandColor: m.workspace.brandColor || null,
         role: m.role,
         isOwner: m.role === 'OWNER',
         plan,
@@ -371,6 +373,11 @@ export class WorkspacesService {
         id: workspace.id,
         name: workspace.name,
         slug: workspace.slug,
+        logoUrl: workspace.logoUrl || null,
+        brandColor: workspace.brandColor || null,
+        customDomain: workspace.customDomain || null,
+        hideBranding: workspace.hideBranding ?? false,
+        footerText: workspace.footerText || null,
         createdAt: workspace.createdAt,
         updatedAt: workspace.updatedAt,
       },
@@ -467,6 +474,16 @@ export class WorkspacesService {
       data: {
         name: dto.name || membership.workspace.name,
         slug: dto.slug || membership.workspace.slug,
+        logoUrl: dto.logoUrl !== undefined ? dto.logoUrl : membership.workspace.logoUrl,
+        brandColor: dto.brandColor !== undefined ? dto.brandColor : membership.workspace.brandColor,
+        customDomain: dto.customDomain !== undefined ? dto.customDomain : membership.workspace.customDomain,
+        hideBranding:
+          dto.hideBranding !== undefined
+            ? dto.hideBranding
+            : dto.removeBranding !== undefined
+            ? dto.removeBranding
+            : membership.workspace.hideBranding,
+        footerText: dto.footerText !== undefined ? dto.footerText : membership.workspace.footerText,
       },
     });
 

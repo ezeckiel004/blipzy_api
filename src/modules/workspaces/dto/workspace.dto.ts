@@ -26,6 +26,13 @@ export class UpdateWorkspaceDto {
 
   @IsOptional()
   removeBranding?: boolean;
+
+  @IsOptional()
+  hideBranding?: boolean;
+
+  @IsString()
+  @IsOptional()
+  footerText?: string;
 }
 
 export class InviteMemberDto {

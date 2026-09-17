@@ -45,13 +45,18 @@ model User {
 }
 
 model Workspace {
-  id          String            @id @default(uuid())
-  name        String
-  slug        String            @unique
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  id             String            @id @default(uuid())
+  name           String
+  slug           String            @unique
+  logoUrl        String?
+  brandColor     String?
+  customDomain   String?
+  hideBranding   Boolean?          @default(false)
+  footerText     String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
 
-  members     WorkspaceMember[]
+  members        WorkspaceMember[]
   links       Link[]
   qrCodes     QrCode[]
   sharedFiles SharedFile[]
