@@ -118,6 +118,9 @@ export class FormsService {
       placeholder: f?.placeholder ? String(f.placeholder).trim() : '',
       options: Array.isArray(f?.options) ? f.options.map(String) : undefined,
       helpText: f?.helpText ? String(f.helpText).trim() : undefined,
+      min: f?.min !== undefined ? Number(f.min) : undefined,
+      max: f?.max !== undefined ? Number(f.max) : undefined,
+      accept: f?.accept ? String(f.accept).trim() : undefined,
     }));
 
     const form = await this.prisma.form.create({
@@ -287,6 +290,9 @@ export class FormsService {
         placeholder: f?.placeholder ? String(f.placeholder).trim() : '',
         options: Array.isArray(f?.options) ? f.options.map(String) : undefined,
         helpText: f?.helpText ? String(f.helpText).trim() : undefined,
+        min: f?.min !== undefined ? Number(f.min) : undefined,
+        max: f?.max !== undefined ? Number(f.max) : undefined,
+        accept: f?.accept ? String(f.accept).trim() : undefined,
       })) as any;
     }
 

@@ -42,6 +42,16 @@ export class FormFieldDto {
   @IsString()
   @IsOptional()
   helpText?: string;
+
+  @IsOptional()
+  min?: number;
+
+  @IsOptional()
+  max?: number;
+
+  @IsString()
+  @IsOptional()
+  accept?: string;
 }
 
 export type FormFieldDefinition = FormFieldDto;
