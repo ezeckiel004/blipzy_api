@@ -142,6 +142,11 @@ export class FormsController {
     };
 
     const submissionData = req.body?.data || dto.data || {};
-    return await this.formsService.submit(slug, { data: submissionData }, reqInfo);
+    const examMetrics = req.body?.examMetrics || dto.examMetrics;
+    return await this.formsService.submit(
+      slug,
+      { data: submissionData, examMetrics },
+      reqInfo,
+    );
   }
 }

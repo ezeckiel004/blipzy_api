@@ -155,17 +155,36 @@ export class UpdateFormDto {
   blockCopyPaste?: boolean;
 }
 
-export interface ExamViolationEvent {
-  type: string;
-  timestamp: string;
+export class ExamViolationEventDto {
+  @IsString()
+  @IsOptional()
+  type?: string;
+
+  @IsString()
+  @IsOptional()
+  timestamp?: string;
+
+  @IsString()
+  @IsOptional()
   message?: string;
 }
 
-export interface ExamMetricsDto {
+export class ExamMetricsDto {
+  @IsOptional()
   tabSwitchCount?: number;
+
+  @IsBoolean()
+  @IsOptional()
   isDisqualified?: boolean;
+
+  @IsOptional()
   durationSeconds?: number;
-  violations?: ExamViolationEvent[];
+
+  @IsArray()
+  @IsOptional()
+  @ValidateNested({ each: true })
+  @Type(() => ExamViolationEventDto)
+  violations?: ExamViolationEventDto[];
 }
 
 export class SubmitFormDto {
@@ -173,5 +192,7 @@ export class SubmitFormDto {
   data!: Record<string, any>;
 
   @IsOptional()
+  @ValidateNested()
+  @Type(() => ExamMetricsDto)
   examMetrics?: ExamMetricsDto;
 }

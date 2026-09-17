@@ -459,9 +459,24 @@ export class FormsService {
       }
     }
 
+    const tabSwitchCount =
+      dto.examMetrics?.tabSwitchCount !== undefined
+        ? Number(dto.examMetrics.tabSwitchCount) || 0
+        : 0;
+    const isDisqualified = Boolean(dto.examMetrics?.isDisqualified);
+    const durationSeconds =
+      dto.examMetrics?.durationSeconds !== undefined
+        ? Number(dto.examMetrics.durationSeconds) || 0
+        : 0;
+
     const submissionData = { ...(dto.data || {}) };
     if (dto.examMetrics) {
-      submissionData._examMetrics = dto.examMetrics;
+      submissionData._examMetrics = {
+        ...dto.examMetrics,
+        tabSwitchCount,
+        isDisqualified,
+        durationSeconds,
+      };
     }
 
     // Enregistrement de la soumission
@@ -472,9 +487,9 @@ export class FormsService {
           data: submissionData as any,
           ipAddress: reqInfo?.ip || null,
           userAgent: reqInfo?.userAgent || null,
-          tabSwitchCount: dto.examMetrics?.tabSwitchCount ?? 0,
-          isDisqualified: dto.examMetrics?.isDisqualified ?? false,
-          durationSeconds: dto.examMetrics?.durationSeconds ?? 0,
+          tabSwitchCount,
+          isDisqualified,
+          durationSeconds,
         },
       }),
       this.prisma.form.update({
