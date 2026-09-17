@@ -53,8 +53,12 @@ export class FormsController {
 
   @UseGuards(JwtAuthGuard)
   @Get('quotas')
-  async getQuotas(@CurrentUser('id') userId: string) {
-    return await this.formsService.getUserQuotas(userId);
+  async getQuotas(
+    @CurrentUser('id') userId: string,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
+  ) {
+    return await this.formsService.getUserQuotas(userId, queryWsId || headerWsId);
   }
 
   @UseGuards(JwtAuthGuard)

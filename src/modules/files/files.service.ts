@@ -18,6 +18,7 @@ import {
   UploadedFilePayload,
   UploadFileDto,
 } from './dto/file.dto.js';
+import { resolveEffectivePlan } from '../../common/utils/workspace-plan.helper.js';
 
 export interface PlanFileLimits {
   maxFiles: number;
@@ -69,23 +70,34 @@ export class FilesService {
   }
 
   /**
-   * Récupérer les quotas et stats de fichiers pour l'utilisateur
+   * Récupérer les quotas et stats de fichiers pour l'utilisateur ou l'espace de travail
    */
-  async getUserQuotas(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        _count: {
-          select: { sharedFiles: true, sharedAlbums: true },
-        },
-      },
-    });
+  async getUserQuotas(userId: string, workspaceId?: string) {
+    const ctx = await resolveEffectivePlan(this.prisma, userId, workspaceId);
 
-    if (!user) {
-      throw new NotFoundException('Utilisateur introuvable.');
-    }
+    const usedFiles = ctx.workspaceId
+      ? await this.prisma.sharedFile.count({
+          where: {
+            OR: [
+              { workspaceId: ctx.workspaceId },
+              ...(ctx.isOwner ? [{ userId }] : []),
+            ],
+          },
+        })
+      : await this.prisma.sharedFile.count({ where: { userId } });
 
-    const limits = user.role === 'ADMIN'
+    const usedAlbums = ctx.workspaceId
+      ? await this.prisma.sharedAlbum.count({
+          where: {
+            OR: [
+              { workspaceId: ctx.workspaceId },
+              ...(ctx.isOwner ? [{ userId }] : []),
+            ],
+          },
+        })
+      : await this.prisma.sharedAlbum.count({ where: { userId } });
+
+    const limits = ctx.role === 'ADMIN'
       ? {
           maxFiles: 99999,
           maxFileSize: 1024 * 1024 * 1024,
@@ -93,13 +105,14 @@ export class FilesService {
           maxAlbumFiles: 9999,
           maxAlbumTotalSize: 5 * 1024 * 1024 * 1024,
         }
-      : (PLAN_LIMITS[user.plan] || PLAN_LIMITS.FREE);
+      : (PLAN_LIMITS[ctx.plan] || PLAN_LIMITS.FREE);
 
     return {
-      plan: user.plan,
-      role: user.role,
-      usedFiles: user._count.sharedFiles,
-      usedAlbums: user._count.sharedAlbums,
+      plan: ctx.plan,
+      role: ctx.role,
+      workspaceId: ctx.workspaceId,
+      usedFiles,
+      usedAlbums,
       maxFiles: limits.maxFiles,
       maxFileSizeMb: Math.round(limits.maxFileSize / (1024 * 1024)),
       maxRetentionDays: limits.maxRetentionDays,
@@ -116,27 +129,27 @@ export class FilesService {
       throw new BadRequestException('Aucun fichier fourni pour l’upload.');
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        _count: {
-          select: { sharedFiles: true },
-        },
-      },
-    });
+    const ctx = await resolveEffectivePlan(this.prisma, userId, workspaceId);
 
-    if (!user) {
-      throw new NotFoundException('Utilisateur introuvable.');
-    }
-
-    const limits = user.role === 'ADMIN'
+    const limits = ctx.role === 'ADMIN'
       ? { maxFiles: 99999, maxFileSize: 1024 * 1024 * 1024, maxRetentionDays: 365 }
-      : (PLAN_LIMITS[user.plan] || PLAN_LIMITS.FREE);
+      : (PLAN_LIMITS[ctx.plan] || PLAN_LIMITS.FREE);
+
+    const usedFiles = ctx.workspaceId
+      ? await this.prisma.sharedFile.count({
+          where: {
+            OR: [
+              { workspaceId: ctx.workspaceId },
+              ...(ctx.isOwner ? [{ userId }] : []),
+            ],
+          },
+        })
+      : await this.prisma.sharedFile.count({ where: { userId } });
 
     // 1. Vérification du nombre total de fichiers
-    if (user._count.sharedFiles >= limits.maxFiles) {
+    if (usedFiles >= limits.maxFiles) {
       throw new ForbiddenException(
-        `Vous avez atteint la limite de ${limits.maxFiles} fichiers pour le plan ${user.plan}. Passez à un forfait supérieur pour en partager davantage.`,
+        `Vous avez atteint la limite de ${limits.maxFiles} fichiers pour le plan ${ctx.plan}. Passez à un forfait supérieur pour en partager davantage.`,
       );
     }
 
@@ -145,7 +158,7 @@ export class FilesService {
       const maxMb = Math.round(limits.maxFileSize / (1024 * 1024));
       const actualMb = (file.size / (1024 * 1024)).toFixed(1);
       throw new BadRequestException(
-        `La taille de ce fichier (${actualMb} Mo) dépasse la limite autorisée (${maxMb} Mo) pour votre plan ${user.plan}.`,
+        `La taille de ce fichier (${actualMb} Mo) dépasse la limite autorisée (${maxMb} Mo) pour votre plan ${ctx.plan}.`,
       );
     }
 

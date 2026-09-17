@@ -8,6 +8,7 @@ import {
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateLinkDto, UpdateLinkDto } from './dto/link.dto.js';
+import { resolveEffectivePlan } from '../../common/utils/workspace-plan.helper.js';
 
 @Injectable()
 export class LinksService {
@@ -17,27 +18,27 @@ export class LinksService {
    * Création d'un lien rapide avec respect des quotas par plan
    */
   async create(userId: string, dto: CreateLinkDto, workspaceId?: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        _count: {
-          select: { links: true },
-        },
-      },
-    });
+    const ctx = await resolveEffectivePlan(this.prisma, userId, workspaceId);
 
-    if (!user) {
-      throw new NotFoundException('Utilisateur introuvable.');
-    }
+    const count = ctx.workspaceId
+      ? await this.prisma.link.count({
+          where: {
+            OR: [
+              { workspaceId: ctx.workspaceId },
+              ...(ctx.isOwner ? [{ userId }] : []),
+            ],
+          },
+        })
+      : await this.prisma.link.count({ where: { userId } });
 
     // Respect des quotas Business Model : Free = 10 liens max, Starter = 100 liens, Pro = Illimité
-    if (user.plan === 'FREE' && user._count.links >= 10) {
+    if (ctx.plan === 'FREE' && count >= 10 && ctx.role !== 'ADMIN') {
       throw new ForbiddenException(
         'Vous avez atteint la limite de 10 liens pour le plan Gratuit. Passez à Starter ou Pro pour en créer davantage.',
       );
     }
 
-    if (user.plan === 'STARTER' && user._count.links >= 100) {
+    if (ctx.plan === 'STARTER' && count >= 100 && ctx.role !== 'ADMIN') {
       throw new ForbiddenException(
         'Vous avez atteint la limite de 100 liens du plan Starter. Passez à Pro pour des liens illimités.',
       );
@@ -59,24 +60,7 @@ export class LinksService {
       passwordHash = await bcrypt.hash(dto.password, 10);
     }
 
-    // Récupérer le workspace cible ou le premier de l'utilisateur
-    let targetWorkspaceId: string | null = null;
-    if (workspaceId) {
-      const membership = await this.prisma.workspaceMember.findUnique({
-        where: { userId_workspaceId: { userId, workspaceId } },
-      });
-      if (membership) {
-        targetWorkspaceId = membership.workspaceId;
-      }
-    }
-
-    if (!targetWorkspaceId) {
-      const defaultMembership = await this.prisma.workspaceMember.findFirst({
-        where: { userId },
-        orderBy: { createdAt: 'asc' },
-      });
-      targetWorkspaceId = defaultMembership?.workspaceId || null;
-    }
+    const targetWorkspaceId = ctx.workspaceId;
 
     const link = await this.prisma.link.create({
       data: {

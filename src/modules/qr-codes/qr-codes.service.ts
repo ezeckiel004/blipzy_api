@@ -10,32 +10,33 @@ import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { CreateQrCodeDto, UpdateQrCodeDto } from './dto/qr-code.dto.js';
 import { QrCodeType } from '@prisma/client';
+import { resolveEffectivePlan } from '../../common/utils/workspace-plan.helper.js';
 
 @Injectable()
 export class QrCodesService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(userId: string, dto: CreateQrCodeDto, workspaceId?: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        _count: {
-          select: { qrCodes: true },
-        },
-      },
-    });
+    const ctx = await resolveEffectivePlan(this.prisma, userId, workspaceId);
 
-    if (!user) {
-      throw new NotFoundException('Utilisateur introuvable.');
-    }
+    const count = ctx.workspaceId
+      ? await this.prisma.qrCode.count({
+          where: {
+            OR: [
+              { workspaceId: ctx.workspaceId },
+              ...(ctx.isOwner ? [{ userId }] : []),
+            ],
+          },
+        })
+      : await this.prisma.qrCode.count({ where: { userId } });
 
-    if (user.plan === 'FREE' && user._count.qrCodes >= 10) {
+    if (ctx.plan === 'FREE' && count >= 10 && ctx.role !== 'ADMIN') {
       throw new ForbiddenException(
         'Vous avez atteint le quota de 10 QR codes du plan Gratuit. Passez à Starter ou Pro pour en créer davantage.',
       );
     }
 
-    if (user.plan === 'STARTER' && user._count.qrCodes >= 100) {
+    if (ctx.plan === 'STARTER' && count >= 100 && ctx.role !== 'ADMIN') {
       throw new ForbiddenException(
         'Vous avez atteint le quota de 100 QR codes du plan Starter. Passez à Pro pour des QR codes illimités.',
       );
@@ -56,23 +57,7 @@ export class QrCodesService {
       destinationUrl = dto.content.trim();
     }
 
-    let targetWorkspaceId: string | null = null;
-    if (workspaceId) {
-      const membership = await this.prisma.workspaceMember.findUnique({
-        where: { userId_workspaceId: { userId, workspaceId } },
-      });
-      if (membership) {
-        targetWorkspaceId = membership.workspaceId;
-      }
-    }
-
-    if (!targetWorkspaceId) {
-      const defaultMembership = await this.prisma.workspaceMember.findFirst({
-        where: { userId },
-        orderBy: { createdAt: 'asc' },
-      });
-      targetWorkspaceId = defaultMembership?.workspaceId || null;
-    }
+    const targetWorkspaceId = ctx.workspaceId;
 
     let passwordHash: string | null = null;
     if (dto.password?.trim()) {

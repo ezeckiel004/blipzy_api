@@ -12,6 +12,7 @@ import {
   SubmitFormDto,
   UpdateFormDto,
 } from './dto/form.dto.js';
+import { resolveEffectivePlan } from '../../common/utils/workspace-plan.helper.js';
 
 export interface PlanFormLimits {
   maxForms: number;
@@ -28,30 +29,31 @@ export class FormsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Quotas formulaires de l'utilisateur
+   * Quotas formulaires de l'utilisateur ou de l'espace de travail
    */
-  async getUserQuotas(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        _count: {
-          select: { forms: true },
-        },
-      },
-    });
+  async getUserQuotas(userId: string, workspaceId?: string) {
+    const ctx = await resolveEffectivePlan(this.prisma, userId, workspaceId);
 
-    if (!user) {
-      throw new NotFoundException('Utilisateur introuvable.');
-    }
+    const usedForms = ctx.workspaceId
+      ? await this.prisma.form.count({
+          where: {
+            OR: [
+              { workspaceId: ctx.workspaceId },
+              ...(ctx.isOwner ? [{ userId }] : []),
+            ],
+          },
+        })
+      : await this.prisma.form.count({ where: { userId } });
 
-    const limits = user.role === 'ADMIN'
+    const limits = ctx.role === 'ADMIN'
       ? { maxForms: 99999 }
-      : (PLAN_FORM_LIMITS[user.plan] || PLAN_FORM_LIMITS.FREE);
+      : (PLAN_FORM_LIMITS[ctx.plan] || PLAN_FORM_LIMITS.FREE);
 
     return {
-      plan: user.plan,
-      role: user.role,
-      usedForms: user._count.forms,
+      plan: ctx.plan,
+      role: ctx.role,
+      workspaceId: ctx.workspaceId,
+      usedForms,
       maxForms: limits.maxForms,
     };
   }
@@ -60,26 +62,26 @@ export class FormsService {
    * Créer un formulaire
    */
   async create(userId: string, dto: CreateFormDto, workspaceId?: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        _count: {
-          select: { forms: true },
-        },
-      },
-    });
+    const ctx = await resolveEffectivePlan(this.prisma, userId, workspaceId);
 
-    if (!user) {
-      throw new NotFoundException('Utilisateur introuvable.');
-    }
-
-    const limits = user.role === 'ADMIN'
+    const limits = ctx.role === 'ADMIN'
       ? { maxForms: 99999 }
-      : (PLAN_FORM_LIMITS[user.plan] || PLAN_FORM_LIMITS.FREE);
+      : (PLAN_FORM_LIMITS[ctx.plan] || PLAN_FORM_LIMITS.FREE);
 
-    if (user._count.forms >= limits.maxForms) {
+    const usedForms = ctx.workspaceId
+      ? await this.prisma.form.count({
+          where: {
+            OR: [
+              { workspaceId: ctx.workspaceId },
+              ...(ctx.isOwner ? [{ userId }] : []),
+            ],
+          },
+        })
+      : await this.prisma.form.count({ where: { userId } });
+
+    if (usedForms >= limits.maxForms) {
       throw new ForbiddenException(
-        `Vous avez atteint la limite de ${limits.maxForms} formulaire(s) actif(s) pour votre forfait ${user.plan}. Passez à Starter ou Pro pour en créer davantage.`,
+        `Vous avez atteint la limite de ${limits.maxForms} formulaire(s) actif(s) pour le forfait ${ctx.plan}. Passez à Starter ou Pro pour en créer davantage.`,
       );
     }
 
@@ -94,20 +96,7 @@ export class FormsService {
       slug = await this.generateUniqueSlug();
     }
 
-    let targetWorkspaceId: string | null = null;
-    if (workspaceId) {
-      const membership = await this.prisma.workspaceMember.findUnique({
-        where: { userId_workspaceId: { userId, workspaceId } },
-      });
-      if (membership) targetWorkspaceId = membership.workspaceId;
-    }
-    if (!targetWorkspaceId) {
-      const defaultMembership = await this.prisma.workspaceMember.findFirst({
-        where: { userId },
-        orderBy: { createdAt: 'asc' },
-      });
-      targetWorkspaceId = defaultMembership?.workspaceId || null;
-    }
+    const targetWorkspaceId = ctx.workspaceId;
 
     const rawFields = Array.isArray(dto.fieldsConfig) ? dto.fieldsConfig : [];
     const sanitizedFields = rawFields.map((f: any, idx: number) => ({

@@ -108,8 +108,12 @@ export class FilesController {
    */
   @UseGuards(JwtAuthGuard)
   @Get('quotas')
-  async getQuotas(@CurrentUser('id') userId: string) {
-    return await this.filesService.getUserQuotas(userId);
+  async getQuotas(
+    @CurrentUser('id') userId: string,
+    @Query('workspaceId') queryWsId?: string,
+    @Headers('x-workspace-id') headerWsId?: string,
+  ) {
+    return await this.filesService.getUserQuotas(userId, queryWsId || headerWsId);
   }
 
   /**
