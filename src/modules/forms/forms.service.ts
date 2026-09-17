@@ -122,6 +122,10 @@ export class FormsService {
         successMessage: dto.successMessage?.trim() || 'Merci pour votre réponse !',
         redirectUrl: dto.redirectUrl?.trim() || null,
         isPublished: dto.isPublished !== undefined ? dto.isPublished : true,
+        isExamMode: dto.isExamMode !== undefined ? Boolean(dto.isExamMode) : false,
+        timeLimitMinutes: dto.timeLimitMinutes !== undefined ? (dto.timeLimitMinutes ? Number(dto.timeLimitMinutes) : null) : null,
+        maxViolations: dto.maxViolations !== undefined ? Number(dto.maxViolations) : 3,
+        blockCopyPaste: dto.blockCopyPaste !== undefined ? Boolean(dto.blockCopyPaste) : false,
         userId,
         workspaceId: targetWorkspaceId,
       },
@@ -295,6 +299,10 @@ export class FormsService {
         successMessage: dto.successMessage !== undefined ? dto.successMessage.trim() : form.successMessage,
         redirectUrl: dto.redirectUrl !== undefined ? dto.redirectUrl?.trim() || null : form.redirectUrl,
         isPublished: dto.isPublished !== undefined ? dto.isPublished : form.isPublished,
+        isExamMode: dto.isExamMode !== undefined ? Boolean(dto.isExamMode) : form.isExamMode,
+        timeLimitMinutes: dto.timeLimitMinutes !== undefined ? (dto.timeLimitMinutes ? Number(dto.timeLimitMinutes) : null) : form.timeLimitMinutes,
+        maxViolations: dto.maxViolations !== undefined ? Number(dto.maxViolations) : form.maxViolations,
+        blockCopyPaste: dto.blockCopyPaste !== undefined ? Boolean(dto.blockCopyPaste) : form.blockCopyPaste,
       },
     });
   }
@@ -394,6 +402,10 @@ export class FormsService {
       fieldsConfig,
       submitButtonText: form.submitButtonText,
       isPublished: form.isPublished,
+      isExamMode: form.isExamMode,
+      timeLimitMinutes: form.timeLimitMinutes,
+      maxViolations: form.maxViolations,
+      blockCopyPaste: form.blockCopyPaste,
       creatorName: form.user?.name || 'Blipzy',
     };
   }
@@ -422,7 +434,8 @@ export class FormsService {
       throw new ForbiddenException('Ce formulaire est fermé et n’accepte plus de réponses.');
     }
 
-    // Validation des champs obligatoires
+    // Validation des champs obligatoires (sauf si disqualifié d'office)
+    const isAutoSubmitted = dto.examMetrics?.isDisqualified || false;
     let fields = form.fieldsConfig as unknown as FormFieldDefinition[];
     if (typeof fields === 'string') {
       try {
@@ -435,13 +448,20 @@ export class FormsService {
       fields = [];
     }
 
-    for (const field of fields) {
-      if (field.required) {
-        const val = dto.data ? dto.data[field.id] : undefined;
-        if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
-          throw new BadRequestException(`Le champ « ${field.label} » est obligatoire.`);
+    if (!isAutoSubmitted) {
+      for (const field of fields) {
+        if (field.required && field.type !== 'section') {
+          const val = dto.data ? dto.data[field.id] : undefined;
+          if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
+            throw new BadRequestException(`Le champ « ${field.label} » est obligatoire.`);
+          }
         }
       }
+    }
+
+    const submissionData = { ...(dto.data || {}) };
+    if (dto.examMetrics) {
+      submissionData._examMetrics = dto.examMetrics;
     }
 
     // Enregistrement de la soumission
@@ -449,9 +469,12 @@ export class FormsService {
       this.prisma.formSubmission.create({
         data: {
           formId: form.id,
-          data: (dto.data || {}) as any,
+          data: submissionData as any,
           ipAddress: reqInfo?.ip || null,
           userAgent: reqInfo?.userAgent || null,
+          tabSwitchCount: dto.examMetrics?.tabSwitchCount ?? 0,
+          isDisqualified: dto.examMetrics?.isDisqualified ?? false,
+          durationSeconds: dto.examMetrics?.durationSeconds ?? 0,
         },
       }),
       this.prisma.form.update({
@@ -505,7 +528,15 @@ export class FormsService {
     const fields = (form.fieldsConfig as unknown as FormFieldDefinition[]) || [];
     
     // Entête du CSV
-    const headers = ['Date de soumission', 'Adresse IP', ...fields.map((f) => f.label.replace(/"/g, '""'))];
+    const examHeaders = form.isExamMode
+      ? ['Mode Examen', 'Durée (sec)', 'Sorties d\'onglets', 'Disqualifié']
+      : [];
+    const headers = [
+      'Date de soumission',
+      'Adresse IP',
+      ...examHeaders,
+      ...fields.map((f) => f.label.replace(/"/g, '""')),
+    ];
     const csvRows: string[] = [headers.map((h) => `"${h}"`).join(',')];
 
     // Lignes de données
@@ -514,9 +545,19 @@ export class FormsService {
       const dateStr = sub.createdAt.toISOString();
       const ipStr = sub.ipAddress || '';
 
+      const examValues = form.isExamMode
+        ? [
+            '"Oui"',
+            `"${sub.durationSeconds || 0}"`,
+            `"${sub.tabSwitchCount || 0}"`,
+            `"${sub.isDisqualified ? 'Oui' : 'Non'}"`,
+          ]
+        : [];
+
       const values = [
         `"${dateStr}"`,
         `"${ipStr}"`,
+        ...examValues,
         ...fields.map((f) => {
           const val = data[f.id];
           if (val === undefined || val === null) return '""';

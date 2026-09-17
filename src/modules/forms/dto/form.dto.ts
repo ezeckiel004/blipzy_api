@@ -93,6 +93,20 @@ export class CreateFormDto {
   @IsBoolean()
   @IsOptional()
   isPublished?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  isExamMode?: boolean;
+
+  @IsOptional()
+  timeLimitMinutes?: number;
+
+  @IsOptional()
+  maxViolations?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  blockCopyPaste?: boolean;
 }
 
 export class UpdateFormDto {
@@ -125,9 +139,39 @@ export class UpdateFormDto {
   @IsBoolean()
   @IsOptional()
   isPublished?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  isExamMode?: boolean;
+
+  @IsOptional()
+  timeLimitMinutes?: number;
+
+  @IsOptional()
+  maxViolations?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  blockCopyPaste?: boolean;
+}
+
+export interface ExamViolationEvent {
+  type: string;
+  timestamp: string;
+  message?: string;
+}
+
+export interface ExamMetricsDto {
+  tabSwitchCount?: number;
+  isDisqualified?: boolean;
+  durationSeconds?: number;
+  violations?: ExamViolationEvent[];
 }
 
 export class SubmitFormDto {
   @IsNotEmpty({ message: 'Les données du formulaire sont requises' })
   data!: Record<string, any>;
+
+  @IsOptional()
+  examMetrics?: ExamMetricsDto;
 }

@@ -327,6 +327,12 @@ model Form {
   viewsCount        Int              @default(0)
   submissionsCount  Int              @default(0)
 
+  // Mode Examen / Composition sécurisée anti-triche
+  isExamMode        Boolean          @default(false)
+  timeLimitMinutes  Int?             // Durée limite en minutes (null = illimité)
+  maxViolations     Int              @default(3)     // Sorties d'écran autorisées avant soumission d'office
+  blockCopyPaste    Boolean          @default(false) // Bloquer copier/coller et clic droit
+
   userId            String
   workspaceId       String?
   createdAt         DateTime         @default(now())
@@ -342,14 +348,20 @@ model Form {
 }
 
 model FormSubmission {
-  id          String   @id @default(uuid())
-  formId      String
-  data        Json     // Données saisies par le répondant
-  ipAddress   String?
-  userAgent   String?
-  createdAt   DateTime @default(now())
+  id              String   @id @default(uuid())
+  formId          String
+  data            Json     // Données saisies par le répondant
+  ipAddress       String?
+  userAgent       String?
+  
+  // Métriques de surveillance en mode examen
+  tabSwitchCount  Int?     @default(0)
+  isDisqualified  Boolean? @default(false)
+  durationSeconds Int?     @default(0)
 
-  form        Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
+  createdAt       DateTime @default(now())
+
+  form            Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
 
   @@index([formId])
   @@index([createdAt])
