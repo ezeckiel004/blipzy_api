@@ -395,12 +395,60 @@ export class QrCodesService {
         isActive: true,
         createdAt: true,
         passwordHash: true,
+        userId: true,
+        workspaceId: true,
+        workspace: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            logoUrl: true,
+            brandColor: true,
+            hideBranding: true,
+            footerText: true,
+          },
+        },
       },
     });
 
     if (!qr || !qr.isActive) {
       throw new NotFoundException('QR Code introuvable ou inactif.');
     }
+
+    let workspace: any = qr.workspace;
+    if (!workspace && qr.userId) {
+      const member = await this.prisma.workspaceMember.findFirst({
+        where: { userId: qr.userId, role: 'OWNER' },
+        include: {
+          workspace: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              logoUrl: true,
+              brandColor: true,
+              hideBranding: true,
+              footerText: true,
+            },
+          },
+        },
+      });
+      if (member?.workspace) {
+        workspace = member.workspace;
+      }
+    }
+
+    const workspaceInfo = workspace
+      ? {
+          id: workspace.id,
+          name: workspace.name,
+          slug: workspace.slug,
+          logoUrl: workspace.logoUrl || null,
+          brandColor: workspace.brandColor || null,
+          hideBranding: workspace.hideBranding ?? false,
+          footerText: workspace.footerText || null,
+        }
+      : null;
 
     const isProtected = Boolean(qr.passwordHash);
 
@@ -418,6 +466,7 @@ export class QrCodesService {
         createdAt: qr.createdAt,
         content: '',
         destinationUrl: null,
+        workspace: workspaceInfo,
       };
     }
 
@@ -426,6 +475,7 @@ export class QrCodesService {
       ...qrSafe,
       isProtected: false,
       hasPassword: false,
+      workspace: workspaceInfo,
     };
   }
 

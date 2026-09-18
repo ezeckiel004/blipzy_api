@@ -885,6 +885,17 @@ export class FilesService {
             name: true,
           },
         },
+        workspace: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            logoUrl: true,
+            brandColor: true,
+            hideBranding: true,
+            footerText: true,
+          },
+        },
         album: {
           select: {
             id: true,
@@ -908,6 +919,29 @@ export class FilesService {
         data: { viewsCount: { increment: 1 } },
       });
 
+      let workspace: any = file.workspace;
+      if (!workspace && file.userId) {
+        const member = await this.prisma.workspaceMember.findFirst({
+          where: { userId: file.userId, role: 'OWNER' },
+          include: {
+            workspace: {
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                logoUrl: true,
+                brandColor: true,
+                hideBranding: true,
+                footerText: true,
+              },
+            },
+          },
+        });
+        if (member?.workspace) {
+          workspace = member.workspace;
+        }
+      }
+
       return {
         type: 'file' as const,
         id: file.id,
@@ -927,6 +961,17 @@ export class FilesService {
         ownerName: file.user?.name || 'Utilisateur Blipzy',
         createdAt: file.createdAt,
         album: file.album ? { id: file.album.id, title: file.album.title, slug: file.album.slug } : null,
+        workspace: workspace
+          ? {
+              id: workspace.id,
+              name: workspace.name,
+              slug: workspace.slug,
+              logoUrl: workspace.logoUrl || null,
+              brandColor: workspace.brandColor || null,
+              hideBranding: workspace.hideBranding ?? false,
+              footerText: workspace.footerText || null,
+            }
+          : null,
       };
     }
 
@@ -937,6 +982,17 @@ export class FilesService {
         user: {
           select: {
             name: true,
+          },
+        },
+        workspace: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            logoUrl: true,
+            brandColor: true,
+            hideBranding: true,
+            footerText: true,
           },
         },
         files: {
@@ -955,6 +1011,29 @@ export class FilesService {
         where: { id: album.id },
         data: { viewsCount: { increment: 1 } },
       });
+
+      let workspace: any = album.workspace;
+      if (!workspace && album.userId) {
+        const member = await this.prisma.workspaceMember.findFirst({
+          where: { userId: album.userId, role: 'OWNER' },
+          include: {
+            workspace: {
+              select: {
+                id: true,
+                name: true,
+                slug: true,
+                logoUrl: true,
+                brandColor: true,
+                hideBranding: true,
+                footerText: true,
+              },
+            },
+          },
+        });
+        if (member?.workspace) {
+          workspace = member.workspace;
+        }
+      }
 
       const totalSize = album.files.reduce((acc, f) => acc + Number(f.fileSize), 0);
 
@@ -975,6 +1054,17 @@ export class FilesService {
         createdAt: album.createdAt,
         totalFiles: album.files.length,
         totalSize,
+        workspace: workspace
+          ? {
+              id: workspace.id,
+              name: workspace.name,
+              slug: workspace.slug,
+              logoUrl: workspace.logoUrl || null,
+              brandColor: workspace.brandColor || null,
+              hideBranding: workspace.hideBranding ?? false,
+              footerText: workspace.footerText || null,
+            }
+          : null,
         files: album.files.map((f) => ({
           id: f.id,
           title: f.title,

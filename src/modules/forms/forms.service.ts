@@ -365,6 +365,17 @@ export class FormsService {
             name: true,
           },
         },
+        workspace: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            logoUrl: true,
+            brandColor: true,
+            hideBranding: true,
+            footerText: true,
+          },
+        },
       },
     });
 
@@ -381,6 +392,29 @@ export class FormsService {
       where: { id: form.id },
       data: { viewsCount: { increment: 1 } },
     });
+
+    let workspace: any = form.workspace;
+    if (!workspace && form.userId) {
+      const member = await this.prisma.workspaceMember.findFirst({
+        where: { userId: form.userId, role: 'OWNER' },
+        include: {
+          workspace: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              logoUrl: true,
+              brandColor: true,
+              hideBranding: true,
+              footerText: true,
+            },
+          },
+        },
+      });
+      if (member?.workspace) {
+        workspace = member.workspace;
+      }
+    }
 
     let fieldsConfig = form.fieldsConfig;
     if (typeof fieldsConfig === 'string') {
@@ -407,6 +441,17 @@ export class FormsService {
       maxViolations: form.maxViolations,
       blockCopyPaste: form.blockCopyPaste,
       creatorName: form.user?.name || 'Blipzy',
+      workspace: workspace
+        ? {
+            id: workspace.id,
+            name: workspace.name,
+            slug: workspace.slug,
+            logoUrl: workspace.logoUrl || null,
+            brandColor: workspace.brandColor || null,
+            hideBranding: workspace.hideBranding ?? false,
+            footerText: workspace.footerText || null,
+          }
+        : null,
     };
   }
 
