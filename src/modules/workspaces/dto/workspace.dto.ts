@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, ValidateIf } from 'class-validator';
 
 export class UpdateWorkspaceDto {
   @IsString({ message: "Le nom de l'espace de travail doit être une chaîne" })
@@ -14,15 +14,18 @@ export class UpdateWorkspaceDto {
 
   @IsString()
   @IsOptional()
-  customDomain?: string;
+  @ValidateIf((o, v) => v !== null && v !== undefined)
+  customDomain?: string | null;
 
   @IsString()
   @IsOptional()
-  logoUrl?: string;
+  @ValidateIf((o, v) => v !== null && v !== undefined)
+  logoUrl?: string | null;
 
   @IsString()
   @IsOptional()
-  brandColor?: string;
+  @ValidateIf((o, v) => v !== null && v !== undefined)
+  brandColor?: string | null;
 
   @IsOptional()
   removeBranding?: boolean;
@@ -32,7 +35,8 @@ export class UpdateWorkspaceDto {
 
   @IsString()
   @IsOptional()
-  footerText?: string;
+  @ValidateIf((o, v) => v !== null && v !== undefined)
+  footerText?: string | null;
 }
 
 export class InviteMemberDto {

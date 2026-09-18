@@ -13,7 +13,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
 
-    const status =
+    let status =
       exception instanceof HttpException
         ? exception.getStatus()
         : HttpStatus.INTERNAL_SERVER_ERROR;
@@ -23,6 +23,18 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     let message = 'Une erreur interne est survenue sur le serveur';
     let errors: any = null;
+
+    // Log unhandled exceptions
+    if (!(exception instanceof HttpException)) {
+      console.error('[HttpExceptionFilter] Unhandled Exception:', exception);
+      const err = exception as any;
+      if (err?.type === 'entity.too.large' || err?.status === 413) {
+        status = HttpStatus.PAYLOAD_TOO_LARGE;
+        message = "L'image ou le contenu envoyé est trop volumineux (limite max 10 Mo).";
+      } else if (err?.message && process.env.NODE_ENV !== 'production') {
+        message = err.message;
+      }
+    }
 
     if (typeof exceptionResponse === 'object' && exceptionResponse !== null) {
       const resp = exceptionResponse as any;

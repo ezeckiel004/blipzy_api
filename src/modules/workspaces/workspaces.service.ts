@@ -449,8 +449,8 @@ export class WorkspacesService {
       );
     }
 
-    const ownerMember = membership.workspace.members.find((m: any) => m.role === 'OWNER');
-    const effectivePlan = (ownerMember?.user?.plan || membership.user.plan || 'FREE').toUpperCase();
+    const ownerMember = membership.workspace?.members?.find((m: any) => m.role === 'OWNER');
+    const effectivePlan = (ownerMember?.user?.plan || membership.user?.plan || 'FREE').toUpperCase();
 
     // Vérification de la restriction du nom de domaine personnalisé (Réservé au plan BUSINESS)
     if (dto.customDomain && effectivePlan !== 'BUSINESS') {
@@ -474,16 +474,16 @@ export class WorkspacesService {
       data: {
         name: dto.name || membership.workspace.name,
         slug: dto.slug || membership.workspace.slug,
-        logoUrl: dto.logoUrl !== undefined ? dto.logoUrl : membership.workspace.logoUrl,
-        brandColor: dto.brandColor !== undefined ? dto.brandColor : membership.workspace.brandColor,
-        customDomain: dto.customDomain !== undefined ? dto.customDomain : membership.workspace.customDomain,
+        logoUrl: dto.logoUrl !== undefined ? (dto.logoUrl || null) : membership.workspace.logoUrl,
+        brandColor: dto.brandColor !== undefined ? (dto.brandColor || null) : membership.workspace.brandColor,
+        customDomain: dto.customDomain !== undefined ? (dto.customDomain || null) : membership.workspace.customDomain,
         hideBranding:
           dto.hideBranding !== undefined
             ? dto.hideBranding
             : dto.removeBranding !== undefined
             ? dto.removeBranding
             : membership.workspace.hideBranding,
-        footerText: dto.footerText !== undefined ? dto.footerText : membership.workspace.footerText,
+        footerText: dto.footerText !== undefined ? (dto.footerText || null) : membership.workspace.footerText,
       },
     });
 
