@@ -239,6 +239,10 @@ export class AuthService {
       name: updatedUser.name,
       role: updatedUser.role,
       plan: updatedUser.plan,
+      planStatus: updatedUser.planStatus,
+      trialEndsAt: updatedUser.trialEndsAt,
+      subscriptionEndsAt: updatedUser.subscriptionEndsAt,
+      hasUsedTrial: updatedUser.hasUsedTrial,
       isEmailVerified: updatedUser.isEmailVerified,
       avatarUrl: updatedUser.avatarUrl,
       createdAt: updatedUser.createdAt,
@@ -339,6 +343,10 @@ export class AuthService {
       name: user.name,
       role: user.role,
       plan: user.plan,
+      planStatus: user.planStatus,
+      trialEndsAt: user.trialEndsAt,
+      subscriptionEndsAt: user.subscriptionEndsAt,
+      hasUsedTrial: user.hasUsedTrial,
       isEmailVerified: user.isEmailVerified,
       avatarUrl: user.avatarUrl,
       createdAt: user.createdAt,
@@ -385,12 +393,27 @@ export class AuthService {
   }
 
   async getMe(userId: string): Promise<UserResponse> {
-    const user = await this.prisma.user.findUnique({
+    let user = await this.prisma.user.findUnique({
       where: { id: userId },
     });
 
     if (!user) {
       throw new UnauthorizedException('Utilisateur introuvable.');
+    }
+
+    const now = new Date();
+    // Auto expire trial or subscription if past end date
+    if (
+      (user.planStatus === 'TRIAL' && user.trialEndsAt && now > user.trialEndsAt) ||
+      (user.planStatus === 'ACTIVE' && user.subscriptionEndsAt && now > user.subscriptionEndsAt)
+    ) {
+      user = await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          plan: 'FREE',
+          planStatus: 'EXPIRED',
+        },
+      });
     }
 
     return {
@@ -399,6 +422,10 @@ export class AuthService {
       name: user.name,
       role: user.role,
       plan: user.plan,
+      planStatus: user.planStatus,
+      trialEndsAt: user.trialEndsAt,
+      subscriptionEndsAt: user.subscriptionEndsAt,
+      hasUsedTrial: user.hasUsedTrial,
       isEmailVerified: user.isEmailVerified,
       avatarUrl: user.avatarUrl,
       createdAt: user.createdAt,

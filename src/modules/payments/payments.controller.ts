@@ -1,0 +1,59 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { PaymentsService } from './payments.service.js';
+import { ActivateTrialDto, InitiatePaymentDto, SebPayWebhookDto } from './dto/payment.dto.js';
+import { CurrentUser, Public } from '../../common/decorators/auth.decorator.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+
+@Controller('payments')
+export class PaymentsController {
+  constructor(private readonly paymentsService: PaymentsService) {}
+
+  @UseGuards(JwtAuthGuard)
+  @Post('trial')
+  @HttpCode(HttpStatus.OK)
+  async activateTrial(
+    @CurrentUser('id') userId: string,
+    @Body() dto: ActivateTrialDto,
+  ) {
+    return await this.paymentsService.activateTrial(userId, dto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('initiate')
+  @HttpCode(HttpStatus.OK)
+  async initiatePayment(
+    @CurrentUser('id') userId: string,
+    @Body() dto: InitiatePaymentDto,
+  ) {
+    return await this.paymentsService.initiatePayment(userId, dto);
+  }
+
+  @Public()
+  @Post('webhook/sebpay')
+  @HttpCode(HttpStatus.OK)
+  async handleSebPayWebhook(
+    @Body() payload: SebPayWebhookDto,
+    @Headers('x-sebpay-signature') signature?: string,
+  ) {
+    return await this.paymentsService.handleSebPayWebhook(payload, signature);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('status/:reference')
+  async checkPaymentStatus(
+    @CurrentUser('id') userId: string,
+    @Param('reference') reference: string,
+  ) {
+    return await this.paymentsService.checkPaymentStatus(userId, reference);
+  }
+}
