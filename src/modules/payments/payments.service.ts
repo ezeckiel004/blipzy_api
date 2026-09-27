@@ -289,4 +289,17 @@ export class PaymentsService {
       },
     });
   }
+
+  /**
+   * Helper pour obtenir l'adresse IP publique de sortie de Render
+   */
+  async getOutboundIp() {
+    try {
+      const res = await fetch('https://api.ipify.org?format=json');
+      const data = await res.json();
+      return { outboundIp: data.ip, cidr: `${data.ip}/32`, message: "Adresse IP sortante du serveur Render" };
+    } catch {
+      return { outboundIp: 'Inconnue', cidr: '0.0.0.0/0' };
+    }
+  }
 }

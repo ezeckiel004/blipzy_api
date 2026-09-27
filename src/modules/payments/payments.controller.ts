@@ -48,6 +48,12 @@ export class PaymentsController {
     return await this.paymentsService.handleSebPayWebhook(payload, signature);
   }
 
+  @Public()
+  @Get('my-ip')
+  async getOutboundIp() {
+    return await this.paymentsService.getOutboundIp();
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get('status/:reference')
   async checkPaymentStatus(
