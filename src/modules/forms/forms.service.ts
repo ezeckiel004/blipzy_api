@@ -5,7 +5,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import * as path from 'path';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { R2StorageService } from '../files/storage/r2-storage.service.js';
 import {
   CreateFormDto,
   FormFieldDefinition,
@@ -26,7 +28,10 @@ const PLAN_FORM_LIMITS: Record<string, PlanFormLimits> = {
 
 @Injectable()
 export class FormsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly r2Storage: R2StorageService,
+  ) {}
 
   /**
    * Quotas formulaires de l'utilisateur ou de l'espace de travail
@@ -635,6 +640,71 @@ export class FormsService {
       filename: `reponses-${form.slug}-${Date.now()}.csv`,
       csv: csvRows.join('\r\n'),
     };
+  }
+
+  /**
+   * Upload d'un média (audio ou pièce jointe) sur Cloudflare R2 pour un formulaire public
+   */
+  async uploadFormMedia(slug: string, file: any) {
+    if (!file) {
+      throw new BadRequestException('Aucun fichier audio ou média n’a été fourni.');
+    }
+
+    const decodedSlug = decodeURIComponent(slug);
+    const form = await this.prisma.form.findFirst({
+      where: {
+        OR: [{ slug }, { slug: decodedSlug }, { id: slug }, { id: decodedSlug }],
+      },
+    });
+
+    if (!form) {
+      throw new NotFoundException('Formulaire introuvable.');
+    }
+
+    if (!form.isPublished) {
+      throw new ForbiddenException('Ce formulaire est actuellement fermé.');
+    }
+
+    // Limite de taille pour un fichier média de formulaire (50 Mo max)
+    const MAX_MEDIA_SIZE = 50 * 1024 * 1024;
+    if (file.size > MAX_MEDIA_SIZE) {
+      throw new BadRequestException('Le fichier audio/média dépasse la taille maximale autorisée (50 Mo).');
+    }
+
+    const originalName = file.originalname || `recording-${Date.now()}.webm`;
+    const ext = path.extname(originalName).replace('.', '').toLowerCase() || 'webm';
+    const storageKey = `forms/audio/${form.id}/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${ext}`;
+
+    const uploadResult = await this.r2Storage.uploadFile(
+      storageKey,
+      file.buffer,
+      file.mimetype || 'audio/webm',
+    );
+
+    let fileUrl = uploadResult.publicUrl;
+    if (!fileUrl) {
+      const apiBaseUrl =
+        process.env.API_BASE_URL ||
+        process.env.NEXT_PUBLIC_API_URL ||
+        'https://blipzy-api.onrender.com/api/v1';
+      fileUrl = `${apiBaseUrl.replace(/\/$/, '')}/forms/public/uploads/stream?key=${encodeURIComponent(storageKey)}&name=${encodeURIComponent(originalName)}`;
+    }
+
+    return {
+      url: fileUrl,
+      key: storageKey,
+      name: originalName,
+      size: file.size,
+      mimeType: file.mimetype || 'audio/webm',
+      type: 'audio',
+    };
+  }
+
+  /**
+   * Obtenir le stream d'un fichier uploadé dans un formulaire
+   */
+  async getFormMediaStream(key: string) {
+    return await this.r2Storage.getFileStream(key);
   }
 
   private async generateUniqueSlug(): Promise<string> {

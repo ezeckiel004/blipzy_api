@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -10,10 +11,13 @@ import {
   Post,
   Req,
   Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
   Headers,
   Query,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { FormsService } from './forms.service.js';
 import { CreateFormDto, SubmitFormDto, UpdateFormDto } from './dto/form.dto.js';
@@ -148,5 +152,50 @@ export class FormsController {
       { data: submissionData, examMetrics },
       reqInfo,
     );
+  }
+
+  @Public()
+  @Post('public/:slug/upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 50 * 1024 * 1024, // 50 Mo max
+      },
+    }),
+  )
+  @HttpCode(HttpStatus.CREATED)
+  async uploadMedia(
+    @Param('slug') slug: string,
+    @UploadedFile() file: any,
+  ) {
+    const result = await this.formsService.uploadFormMedia(slug, file);
+    return {
+      message: 'Fichier audio/média téléversé avec succès sur Cloudflare R2 !',
+      data: result,
+      ...result,
+    };
+  }
+
+  @Public()
+  @Get('public/uploads/stream')
+  async streamMedia(
+    @Query('key') key: string,
+    @Res() res: Response,
+  ) {
+    if (!key) {
+      throw new BadRequestException('La Clé du fichier est requise.');
+    }
+    const { stream, contentLength, contentType } = await this.formsService.getFormMediaStream(key);
+
+    if (contentType) {
+      res.setHeader('Content-Type', contentType);
+    } else {
+      res.setHeader('Content-Type', 'audio/webm');
+    }
+    if (contentLength) {
+      res.setHeader('Content-Length', contentLength);
+    }
+    res.setHeader('Accept-Ranges', 'bytes');
+    return stream.pipe(res);
   }
 }
