@@ -11,9 +11,9 @@ import { ActivateTrialDto, InitiatePaymentDto, SebPayWebhookDto } from './dto/pa
 
 const PLAN_PRICES_XOF: Record<Plan, number> = {
   FREE: 0,
-  STARTER: 3,
-  PRO: 3,
-  BUSINESS: 3,
+  STARTER: 100,
+  PRO: 100,
+  BUSINESS: 100,
 };
 
 @Injectable()
@@ -156,9 +156,8 @@ export class PaymentsService {
             rawResponse: data,
           },
         });
-        throw new BadRequestException(
-          data?.message || 'Échec lors de l’initialisation de la transaction avec SebPay.'
-        );
+        const errDetail = data?.message || (data?.errors ? JSON.stringify(data.errors) : 'Échec de la souscription SebPay.');
+        throw new BadRequestException(errDetail);
       }
 
       // Update transaction with SebPay response
