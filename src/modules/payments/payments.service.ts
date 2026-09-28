@@ -11,9 +11,9 @@ import { ActivateTrialDto, InitiatePaymentDto, SebPayWebhookDto } from './dto/pa
 
 const PLAN_PRICES_XOF: Record<Plan, number> = {
   FREE: 0,
-  STARTER: 100,
-  PRO: 100,
-  BUSINESS: 100,
+  STARTER: 50,
+  PRO: 50,
+  BUSINESS: 50,
 };
 
 @Injectable()
