@@ -62,4 +62,17 @@ export class PaymentsController {
   ) {
     return await this.paymentsService.checkPaymentStatus(userId, reference);
   }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('sync-latest')
+  @HttpCode(HttpStatus.OK)
+  async syncLatestPaymentPost(@CurrentUser('id') userId: string) {
+    return await this.paymentsService.syncLatestPayment(userId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('sync-latest')
+  async syncLatestPaymentGet(@CurrentUser('id') userId: string) {
+    return await this.paymentsService.syncLatestPayment(userId);
+  }
 }

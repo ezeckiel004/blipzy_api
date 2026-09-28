@@ -252,7 +252,7 @@ export class PaymentsService {
   }
 
   /**
-   * Vérifier l'état d'un paiement (pour le polling côté frontend)
+   * Vérifier l'état d'un paiement avec interrogation directe de SebPay si PENDING
    */
   async checkPaymentStatus(userId: string, externalReference: string) {
     const transaction = await this.prisma.paymentTransaction.findUnique({
@@ -263,14 +263,108 @@ export class PaymentsService {
       throw new NotFoundException('Transaction non trouvée.');
     }
 
+    if (transaction.status === 'PENDING') {
+      await this.verifyTransactionWithSebPay(transaction);
+    }
+
+    const updatedTx = await this.prisma.paymentTransaction.findUnique({
+      where: { externalReference },
+    });
+
     return {
-      status: transaction.status,
+      status: updatedTx?.status || transaction.status,
       plan: transaction.plan,
       amount: transaction.amount,
       currency: transaction.currency,
       externalReference: transaction.externalReference,
       createdAt: transaction.createdAt,
     };
+  }
+
+  /**
+   * Synchroniser la dernière transaction de l'utilisateur avec SebPay
+   */
+  async syncLatestPayment(userId: string) {
+    const latestTx = await this.prisma.paymentTransaction.findFirst({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!latestTx) {
+      throw new NotFoundException('Aucune transaction de paiement trouvée.');
+    }
+
+    if (latestTx.status === 'PENDING') {
+      await this.verifyTransactionWithSebPay(latestTx);
+    }
+
+    const refreshedTx = await this.prisma.paymentTransaction.findUnique({
+      where: { id: latestTx.id },
+    });
+
+    const updatedUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    return {
+      success: true,
+      transactionStatus: refreshedTx?.status,
+      plan: updatedUser?.plan,
+      planStatus: updatedUser?.planStatus,
+      message: refreshedTx?.status === 'APPROVED'
+        ? 'Paiement validé avec succès ! Votre abonnement est maintenant actif.'
+        : `Statut de la transaction : ${refreshedTx?.status}`,
+    };
+  }
+
+  /**
+   * Helper pour interroger l'API SebPay et synchroniser le statut
+   */
+  private async verifyTransactionWithSebPay(transaction: any) {
+    try {
+      const sebpayApiUrl =
+        this.configService.get<string>('SEBPAY_API_URL') ||
+        'https://newapi.sebpay.bj/api/v1';
+      const publicKey =
+        this.configService.get<string>('SEBPAY_PUBLIC_KEY') || 'pk_live_default_blipzy';
+      const secretKey =
+        this.configService.get<string>('SEBPAY_SECRET_KEY') || 'sk_live_default_blipzy';
+
+      const lookupId = transaction.transactionId || transaction.externalReference;
+      this.logger.log(`Querying SebPay API for transaction ${lookupId}...`);
+
+      const res = await fetch(`${sebpayApiUrl}/collections/${lookupId}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Public-Key': publicKey,
+          'X-Secret-Key': secretKey,
+        },
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        this.logger.log(`SebPay status lookup response: ${JSON.stringify(data)}`);
+
+        const rawStatus = (data.status || data.transaction?.status || data.data?.status || '').toLowerCase();
+
+        if (rawStatus === 'approved' || rawStatus === 'success' || rawStatus === 'completed') {
+          await this.prisma.paymentTransaction.update({
+            where: { id: transaction.id },
+            data: { status: 'APPROVED', rawResponse: data },
+          });
+          await this.activateUserPlan(transaction.userId, transaction.plan);
+          this.logger.log(`Transaction ${transaction.id} approved via active lookup.`);
+        } else if (rawStatus === 'rejected' || rawStatus === 'failed' || rawStatus === 'cancelled') {
+          await this.prisma.paymentTransaction.update({
+            where: { id: transaction.id },
+            data: { status: 'REJECTED', rawResponse: data },
+          });
+        }
+      }
+    } catch (err: any) {
+      this.logger.error(`Failed active lookup with SebPay: ${err?.message}`);
+    }
   }
 
   /**
