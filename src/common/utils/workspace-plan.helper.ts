@@ -9,6 +9,40 @@ export interface EffectiveWorkspaceContext {
 }
 
 /**
+ * Vérifie et rétrograde immédiatement en 'FREE' / 'EXPIRED' un compte utilisateur dont
+ * la période d'essai (30 jours) ou l'abonnement payant (1 mois) est arrivé à échéance.
+ */
+async function checkAndApplyExpiration(
+  prisma: PrismaService,
+  u: {
+    id: string;
+    plan: string;
+    planStatus?: string | null;
+    trialEndsAt?: Date | null;
+    subscriptionEndsAt?: Date | null;
+  } | null,
+) {
+  if (!u) return;
+  const now = new Date();
+  const isTrialExpired = u.planStatus === 'TRIAL' && u.trialEndsAt && now > u.trialEndsAt;
+  const isSubExpired = u.planStatus === 'ACTIVE' && u.subscriptionEndsAt && now > u.subscriptionEndsAt;
+
+  if (isTrialExpired || isSubExpired) {
+    u.plan = 'FREE';
+    u.planStatus = 'EXPIRED';
+    // Mise à jour asynchrone non-bloquante dans la base de données
+    prisma.user
+      .update({
+        where: { id: u.id },
+        data: { plan: 'FREE', planStatus: 'EXPIRED' },
+      })
+      .catch((err) => {
+        console.error(`[resolveEffectivePlan] Échec rétrogradation utilisateur ${u.id}:`, err?.message || err);
+      });
+  }
+}
+
+/**
  * Résout le plan effectif et le contexte d'espace de travail d'un utilisateur.
  * Si l'utilisateur opère au sein d'un espace d'équipe (PRO ou BUSINESS),
  * les quotas et fonctionnalités appliqués sont ceux du PROPRIÉTAIRE de l'espace.
@@ -20,7 +54,15 @@ export async function resolveEffectivePlan(
 ): Promise<EffectiveWorkspaceContext> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, plan: true, role: true, name: true },
+    select: {
+      id: true,
+      plan: true,
+      planStatus: true,
+      trialEndsAt: true,
+      subscriptionEndsAt: true,
+      role: true,
+      name: true,
+    },
   });
 
   if (!user) {
@@ -31,6 +73,9 @@ export async function resolveEffectivePlan(
       isOwner: false,
     };
   }
+
+  // Vérifier l'expiration du plan de l'utilisateur
+  await checkAndApplyExpiration(prisma, user);
 
   // Les administrateurs globaux bénéficient de tous les quotas illimités
   if (user.role === 'ADMIN') {
@@ -59,7 +104,14 @@ export async function resolveEffectivePlan(
             members: {
               include: {
                 user: {
-                  select: { id: true, plan: true, role: true },
+                  select: {
+                    id: true,
+                    plan: true,
+                    planStatus: true,
+                    trialEndsAt: true,
+                    subscriptionEndsAt: true,
+                    role: true,
+                  },
                 },
               },
             },
@@ -80,7 +132,14 @@ export async function resolveEffectivePlan(
             members: {
               include: {
                 user: {
-                  select: { id: true, plan: true, role: true },
+                  select: {
+                    id: true,
+                    plan: true,
+                    planStatus: true,
+                    trialEndsAt: true,
+                    subscriptionEndsAt: true,
+                    role: true,
+                  },
                 },
               },
             },
@@ -93,6 +152,10 @@ export async function resolveEffectivePlan(
   // 3. Résolution du plan effectif porté par le propriétaire de l'espace
   if (membership && membership.workspace) {
     const ownerMember = membership.workspace.members.find((m: any) => m.role === 'OWNER');
+    if (ownerMember?.user) {
+      await checkAndApplyExpiration(prisma, ownerMember.user);
+    }
+
     const effectivePlan = (ownerMember?.user?.plan || user.plan || 'FREE').toUpperCase() as
       | 'FREE'
       | 'STARTER'

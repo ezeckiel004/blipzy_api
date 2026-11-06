@@ -290,7 +290,7 @@ export class AuthService {
    * Connexion : Bloque l'accès si l'email n'est pas encore validé
    */
   async login(dto: LoginDto): Promise<{ user: UserResponse; tokens: Tokens }> {
-    const user = await this.prisma.user.findUnique({
+    let user = await this.prisma.user.findUnique({
       where: { email: dto.email.toLowerCase().trim() },
     });
 
@@ -325,6 +325,21 @@ export class AuthService {
         message: "Veuillez valider votre adresse email avant d'accéder au dashboard. Un code à 6 chiffres vient de vous être envoyé.",
         requiresVerification: true,
         email: user.email,
+      });
+    }
+
+    // Vérification de l'échéance de l'essai ou de l'abonnement
+    const now = new Date();
+    if (
+      (user.planStatus === 'TRIAL' && user.trialEndsAt && now > user.trialEndsAt) ||
+      (user.planStatus === 'ACTIVE' && user.subscriptionEndsAt && now > user.subscriptionEndsAt)
+    ) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          plan: 'FREE',
+          planStatus: 'EXPIRED',
+        },
       });
     }
 
@@ -378,6 +393,23 @@ export class AuthService {
 
     if (!isRefreshTokenValid) {
       throw new UnauthorizedException('Refresh token invalide.');
+    }
+
+    // Vérification de l'échéance lors du refresh token
+    const now = new Date();
+    if (
+      (user.planStatus === 'TRIAL' && user.trialEndsAt && now > user.trialEndsAt) ||
+      (user.planStatus === 'ACTIVE' && user.subscriptionEndsAt && now > user.subscriptionEndsAt)
+    ) {
+      const downgraded = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          plan: 'FREE',
+          planStatus: 'EXPIRED',
+        },
+      });
+      user.plan = downgraded.plan;
+      user.planStatus = downgraded.planStatus;
     }
 
     const tokens = await this.generateTokens({

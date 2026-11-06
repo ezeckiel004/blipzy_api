@@ -47,6 +47,12 @@ export class PaymentsService {
       );
     }
 
+    if (user.planStatus === PlanStatus.ACTIVE && user.subscriptionEndsAt && user.subscriptionEndsAt > new Date()) {
+      throw new BadRequestException(
+        "Vous possédez déjà un abonnement payant actif. Vous ne pouvez pas activer une période d'essai."
+      );
+    }
+
     const trialEndsAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
     const updatedUser = await this.prisma.user.update({
@@ -371,7 +377,25 @@ export class PaymentsService {
    * Helper pour activer le plan après paiement validé (30 jours de souscription)
    */
   private async activateUserPlan(userId: string, plan: Plan) {
-    const subscriptionEndsAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const existingUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { plan: true, planStatus: true, subscriptionEndsAt: true },
+    });
+
+    const now = new Date();
+    let subscriptionEndsAt: Date;
+
+    // Si l'utilisateur renouvelle son abonnement actif sur le même plan, on prolonge de 30 jours à partir de l'échéance actuelle
+    if (
+      existingUser?.plan === plan &&
+      existingUser?.planStatus === PlanStatus.ACTIVE &&
+      existingUser?.subscriptionEndsAt &&
+      existingUser.subscriptionEndsAt > now
+    ) {
+      subscriptionEndsAt = new Date(existingUser.subscriptionEndsAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+    } else {
+      subscriptionEndsAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    }
 
     await this.prisma.user.update({
       where: { id: userId },
