@@ -1,34 +1,33 @@
-name: Keep Alive & Warmup
+name: Keep Alive & Warmup (Fallback)
 
 on:
+  # GitHub Actions cron is NOT reliable for high-frequency tasks (can be delayed hours).
+  # This is kept only as a secondary fallback.
+  # PRIMARY: Use cron-job.org to directly ping https://blipzy-api.onrender.com/api/v1/health every 10 min.
   schedule:
-    # Runs every 10 minutes to prevent Render free tier from sleeping (inactivity timeout is 15 min)
-    - cron: '*/10 * * * *'
-  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
+    - cron: '7,22,37,52 * * * *' # Odd minutes to reduce GitHub queue contention
+  workflow_dispatch: # Manual trigger from GitHub Actions tab
 
 jobs:
   ping-services:
     name: Ping Blipzy Backend & Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Warm up Render Backend API (Health Endpoint)
+      - name: Warm up Render Backend (health endpoint)
         run: |
-          echo "Pinging Blipzy Backend API Health..."
-          HTTP_STATUS=$(curl -s -o response.json -w "%{http_code}" --max-time 90 "https://blipzy-api.onrender.com/api/v1/health" || echo "FAILED")
-          echo "Backend Health HTTP Status: $HTTP_STATUS"
-          if [ -f response.json ]; then
-            cat response.json
-            echo ""
-          fi
+          echo "Pinging https://blipzy-api.onrender.com/api/v1/health ..."
+          for i in 1 2; do
+            HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 90 --retry 2 --retry-delay 5 \
+              "https://blipzy-api.onrender.com/api/v1/health" || echo "FAILED")
+            echo "Attempt $i — HTTP $HTTP_STATUS"
+            if [ "$HTTP_STATUS" = "200" ]; then break; fi
+            sleep 5
+          done
 
-      - name: Ping Render Backend Root API
+      - name: Ping Vercel Frontend
         run: |
-          echo "Pinging Blipzy Backend Root..."
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 90 "https://blipzy-api.onrender.com/api/v1" || echo "FAILED")
-          echo "Backend Root HTTP Status: $HTTP_STATUS"
-
-      - name: Warm up Vercel Frontend
-        run: |
-          echo "Pinging Blipzy Frontend..."
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "https://blipzy.vercel.app" || echo "FAILED")
-          echo "Frontend HTTP Status: $HTTP_STATUS"
+          echo "Pinging https://blipzy.vercel.app ..."
+          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
+            "https://blipzy.vercel.app" || echo "FAILED")
+          echo "Frontend HTTP $HTTP_STATUS"
