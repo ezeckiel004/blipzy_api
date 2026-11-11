@@ -65,7 +65,13 @@ export class AiAssistantService {
     apiKey: string,
   ): Promise<AiGeneratedResponse> {
     const systemPrompt = this.buildSystemPrompt(mode);
-    const candidateModels = ['gemini-2.0-flash', 'gemini-1.5-flash'];
+    const candidateModels = [
+      'gemini-3.8-flash',
+      'gemini-flash-latest',
+      'gemini-2.0-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-1.5-flash',
+    ];
     let lastError: any = null;
 
     for (const model of candidateModels) {
