@@ -16,6 +16,10 @@ export class GenerateAiDto {
   @IsOptional()
   mode?: AiGenerationMode = AiGenerationMode.AUTO;
 
+  @IsString()
+  @IsOptional()
+  language?: string;
+
   @IsOptional()
   context?: Record<string, any>;
 }

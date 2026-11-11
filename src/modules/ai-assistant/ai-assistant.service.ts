@@ -21,6 +21,7 @@ export class AiAssistantService {
   async generate(dto: GenerateAiDto): Promise<AiGeneratedResponse> {
     const prompt = dto.prompt.trim();
     const mode = dto.mode || AiGenerationMode.AUTO;
+    const language = (dto.language || 'fr').toLowerCase();
 
     const geminiKey =
       this.configService.get<string>('GEMINI_API_KEY') ||
@@ -38,7 +39,7 @@ export class AiAssistantService {
 
     if (geminiKey) {
       try {
-        return await this.generateWithGemini(prompt, mode, geminiKey);
+        return await this.generateWithGemini(prompt, mode, geminiKey, language);
       } catch (err: any) {
         this.logger.warn(`Erreur Gemini API (${err?.message}), bascule sur Groq ou fallback...`);
       }
@@ -46,14 +47,14 @@ export class AiAssistantService {
 
     if (groqKey) {
       try {
-        return await this.generateWithGroq(prompt, mode, groqKey);
+        return await this.generateWithGroq(prompt, mode, groqKey, language);
       } catch (err: any) {
         this.logger.warn(`Erreur Groq API (${err?.message}), bascule sur le moteur heuristique...`);
       }
     }
 
     // Moteur heuristique / Fallback intelligent (permet au système de fonctionner immédiatement)
-    return this.generateHeuristic(prompt, mode);
+    return this.generateHeuristic(prompt, mode, language);
   }
 
   /**
@@ -63,11 +64,18 @@ export class AiAssistantService {
     prompt: string,
     mode: AiGenerationMode,
     apiKey: string,
+    language: string = 'fr',
   ): Promise<AiGeneratedResponse> {
-    const systemPrompt = this.buildSystemPrompt(mode);
+    const systemPrompt = this.buildSystemPrompt(mode, language);
 
-    // Modèles prioritaires rapides
-    const candidateModels = ['gemini-1.5-flash', 'gemini-2.0-flash'];
+    // Modèles prioritaires compatibles (testés avec succès sur votre clé)
+    const candidateModels = [
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-flash-latest',
+      'gemini-2.0-flash',
+      'gemini-1.5-flash',
+    ];
     let lastError: any = null;
 
     for (const model of candidateModels) {
@@ -90,12 +98,12 @@ export class AiAssistantService {
           },
         };
 
-        // Timeout strict de 3.5 secondes par tentative pour éviter que l'utilisateur attende indéfiniment
+        // Timeout de 5 secondes par tentative
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(3500),
+          signal: AbortSignal.timeout(5000),
         });
 
         if (!res.ok) {
@@ -140,8 +148,9 @@ export class AiAssistantService {
     prompt: string,
     mode: AiGenerationMode,
     apiKey: string,
+    language: string = 'fr',
   ): Promise<AiGeneratedResponse> {
-    const systemPrompt = this.buildSystemPrompt(mode);
+    const systemPrompt = this.buildSystemPrompt(mode, language);
 
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -158,6 +167,7 @@ export class AiAssistantService {
         response_format: { type: 'json_object' },
         temperature: 0.2,
       }),
+      signal: AbortSignal.timeout(6000),
     });
 
     if (!res.ok) {
@@ -172,67 +182,83 @@ export class AiAssistantService {
   }
 
   /**
-   * Construction du prompt système
+   * Construction du prompt système bilingue (Français & Anglais)
    */
-  private buildSystemPrompt(mode: AiGenerationMode): string {
-    return `Tu es l'Assistant IA expert de BLIPZY, la plateforme SaaS tout-en-un de création et de partage (Liens courts, QR codes dynamiques et Formulaires intelligents).
-Tu dois analyser la demande de l'utilisateur et générer un objet JSON STRICT contenant exactement:
-- "type": "form" | "qr" | "link" (Selon ce que l'utilisateur veut créer. Si le mode est imposé à "${mode}", respecte ce type sauf si mode est "auto").
-- "summary": un court résumé d'une phrase en français expliquant ce qui a été conçu.
-- "data": l'objet configuré selon les spécifications ci-dessous.
+  private buildSystemPrompt(mode: AiGenerationMode, language: string = 'fr'): string {
+    const isEn = language.startsWith('en');
+    const langInstructions = isEn
+      ? `USER LANGUAGE IS ENGLISH. All generated titles, descriptions, question labels, choice options, placeholders, submitButtonText, and summary MUST be in ENGLISH.`
+      : `LA LANGUE DE L'UTILISATEUR EST LE FRANÇAIS. Tous les titres, descriptions, libellés de questions, options de choix, placeholders, submitButtonText et summary DOIVENT être en FRANÇAIS.`;
 
-SPECIFICATIONS SELON LE TYPE:
+    return `You are the expert AI Assistant of BLIPZY, the unified SaaS platform for Short Links, Dynamic QR Codes, and Forms.
 
-1. SI type === "form":
-"data" doit contenir:
+${langInstructions}
+
+CORE RULES:
+1. DETECT THE USER INTENT CAREFULLY:
+- If user wants a short link, URL shortener, link redirect, tracking link -> "type": "link".
+- If user wants a QR code, WiFi QR, vCard, WhatsApp QR, scan code -> "type": "qr".
+- If user wants a form, questionnaire, survey, feedback form, exam, quiz, registration form -> "type": "form".
+- If mode is specified as "${mode}" and is not "auto", force "type" to "${mode}".
+
+2. ACCURATE ENTITY EXTRACTION (NO GENERIC MOCK DATA):
+- If the user provides a URL (e.g. https://wa.me/..., https://myportfolio.com), USE IT EXACTLY as "originalUrl" for link or "content" for QR.
+- If the user specifies fields/questions (e.g. "ask for email and favorite dish"), include EXACTLY those in "fieldsConfig".
+- Customize everything to the exact subject requested by the user.
+
+JSON RESPONSE FORMAT:
+Respond with a strict raw JSON object without markdown fences:
 {
-  "title": string (titre accrocheur et professionnel),
-  "description": string (courte description invitant à répondre),
-  "slug": string (slug URL en minuscules avec tirets, ex: "enquete-satisfaction-resto"),
-  "submitButtonText": string (ex: "Envoyer ma réponse", "Confirmer mon inscription"),
-  "successMessage": string (ex: "Merci pour votre participation !"),
-  "isExamMode": boolean (true si l'utilisateur mentionne un examen, test, évaluation ou contrôle),
-  "timeLimitMinutes": number ou null (si examen ou demandé),
-  "blockCopyPaste": boolean (true si examen strict),
+  "type": "form" | "qr" | "link",
+  "summary": "${isEn ? 'A one-sentence summary in English explaining what was created' : 'Un résumé d\'une phrase en français expliquant ce qui a été créé'}",
+  "data": { ... }
+}
+
+If type === "form":
+{
+  "title": "${isEn ? 'Title in English' : 'Titre en français'}",
+  "description": "${isEn ? 'Description in English' : 'Description en français'}",
+  "slug": "url-slug",
+  "submitButtonText": "${isEn ? 'Submit' : 'Envoyer'}",
+  "successMessage": "${isEn ? 'Thank you! Your response has been recorded.' : 'Merci pour votre réponse !'}",
+  "isExamMode": boolean (true if exam, test or quiz mentioned),
+  "timeLimitMinutes": number or null,
+  "blockCopyPaste": boolean,
   "fieldsConfig": [
     {
-      "id": "field-1",
-      "label": "Nom complet",
+      "id": "f-1",
+      "label": "${isEn ? 'Question label in English' : 'Libellé de la question en français'}",
       "type": "text" | "textarea" | "email" | "phone" | "number" | "select" | "radio" | "checkbox" | "rating" | "date",
       "required": boolean,
       "placeholder": string,
-      "options": ["Option 1", "Option 2"] (uniquement si type select, radio ou checkbox)
+      "options": ["Option 1", "Option 2"] (for select, radio, checkbox)
     }
   ]
 }
 
-2. SI type === "qr":
-"data" doit contenir:
+If type === "qr":
 {
-  "title": string (nom du QR code),
-  "slug": string (slug URL court avec tirets),
+  "title": "${isEn ? 'QR Code Name in English' : 'Nom du QR code en français'}",
+  "slug": "qr-slug",
   "type": "URL" | "WIFI" | "VCARD" | "WHATSAPP" | "EMAIL" | "PHONE" | "TEXT",
-  "content": string (Le contenu brut encodé: ex pour WIFI: "WIFI:T:WPA;S:MonSSID;P:MonPass;;", ex pour WhatsApp: "https://wa.me/22900000000?text=Bonjour", ex pour URL: "https://..."),
-  "destinationUrl": string ou null (si type URL dynamique),
-  "isDynamic": boolean (true par défaut sauf WiFi),
-  "foreground": string (couleur hex des modules QR, par défaut "#071426" ou couleur assortie à la marque demandée),
-  "background": string (couleur hex de fond, par défaut "#FFFFFF"),
-  "dotStyle": "SQUARE" | "ROUNDED" | "DOTS" | "CLASSY" | "EXTRA_ROUNDED",
-  "cornerStyle": "SQUARE" | "ROUNDED" | "DOT"
+  "content": string,
+  "destinationUrl": string or null,
+  "isDynamic": boolean,
+  "foreground": "#071426" (or brand color),
+  "background": "#FFFFFF",
+  "dotStyle": "ROUNDED" | "CLASSY" | "DOTS" | "SQUARE",
+  "cornerStyle": "ROUNDED" | "DOT" | "SQUARE"
 }
 
-3. SI type === "link":
-"data" doit contenir:
+If type === "link":
 {
-  "title": string (titre mémorable du lien),
-  "originalUrl": string (l'URL de destination finale complète),
-  "slug": string (un slug court, clair et vendeur sans espaces ni accents),
-  "utmSource": string ou null (ex: "facebook", "whatsapp", "newsletter"),
-  "utmMedium": string ou null (ex: "cpc", "social", "statut"),
-  "utmCampaign": string ou null (ex: "promo_ete_2026")
-}
-
-Réponds UNIQUEMENT en JSON pur sans backticks markdown.`;
+  "title": "${isEn ? 'Link Title in English' : 'Titre du lien en français'}",
+  "originalUrl": string,
+  "slug": "link-slug",
+  "utmSource": string or null,
+  "utmMedium": string or null,
+  "utmCampaign": string or null
+}`;
   }
 
   /**
@@ -298,71 +324,128 @@ Réponds UNIQUEMENT en JSON pur sans backticks markdown.`;
   }
 
   /**
-   * Moteur heuristique instantané de secours
+   * Moteur heuristique instantané de secours (Bilingue FR/EN & dynamique)
    */
-  private generateHeuristic(prompt: string, mode: AiGenerationMode): AiGeneratedResponse {
+  private generateHeuristic(prompt: string, mode: AiGenerationMode, language: string = 'fr'): AiGeneratedResponse {
     const lower = prompt.toLowerCase();
+    const isEn = language.startsWith('en') || /\b(create|make|build|generate|shorten|short|survey|exam|quiz)\b/i.test(prompt);
 
-    // Détection du mode
+    // Détection rigoureuse du type
     let type: 'form' | 'qr' | 'link' = 'form';
-    if (mode === AiGenerationMode.QR || lower.includes('qr') || lower.includes('wifi') || lower.includes('vcard')) {
+    if (mode === AiGenerationMode.QR || lower.includes('qr') || lower.includes('wifi') || lower.includes('vcard') || lower.includes('flashcode')) {
       type = 'qr';
-    } else if (mode === AiGenerationMode.LINK || lower.includes('lien') || lower.includes('url') || lower.includes('raccourci') || lower.includes('utm')) {
+    } else if (
+      mode === AiGenerationMode.LINK ||
+      lower.includes('lien') ||
+      lower.includes('link') ||
+      lower.includes('url') ||
+      lower.includes('short') ||
+      lower.includes('raccourci') ||
+      lower.includes('utm')
+    ) {
       type = 'link';
-    } else {
+    } else if (
+      mode === AiGenerationMode.FORM ||
+      lower.includes('form') ||
+      lower.includes('sondage') ||
+      lower.includes('survey') ||
+      lower.includes('quiz') ||
+      lower.includes('examen') ||
+      lower.includes('test') ||
+      lower.includes('questionnaire')
+    ) {
       type = 'form';
+    } else {
+      // Si une URL est présente mais aucun mot-clé de formulaire, orienter vers un lien
+      const hasUrl = /https?:\/\/[^\s]+/i.test(prompt);
+      type = hasUrl ? 'link' : 'form';
     }
 
     if (type === 'form') {
-      const isExam = lower.includes('examen') || lower.includes('test') || lower.includes('évaluation') || lower.includes('quiz');
-      const isResto = lower.includes('restaurant') || lower.includes('repas') || lower.includes('menu') || lower.includes('café');
-      const isEvent = lower.includes('event') || lower.includes('tournoi') || lower.includes('inscription') || lower.includes('conférence');
+      const isExam = lower.includes('examen') || lower.includes('test') || lower.includes('évaluation') || lower.includes('quiz') || lower.includes('exam');
+      const isResto = lower.includes('restaurant') || lower.includes('repas') || lower.includes('menu') || lower.includes('café') || lower.includes('food');
+      const isEvent = lower.includes('event') || lower.includes('tournoi') || lower.includes('inscription') || lower.includes('conférence') || lower.includes('webinar') || lower.includes('workshop');
 
-      let title = 'Formulaire Intelligent Blipzy';
-      let slug = 'formulaire-sur-mesure';
+      let title = isEn ? 'Smart Blipzy Form' : 'Formulaire Intelligent Blipzy';
+      let slug = 'custom-form';
       let fields: any[] = [];
 
       if (isExam) {
-        title = 'Évaluation & Test de Connaissances';
-        slug = 'test-evaluation-pro';
-        fields = [
-          { id: 'f-1', label: 'Nom & Prénom du candidat', type: 'text', required: true, placeholder: 'ex: Sarah Johnson' },
-          { id: 'f-2', label: 'Numéro d\'immatriculation / Étudiant', type: 'text', required: true, placeholder: 'ex: ETU-2026-88' },
-          { id: 'f-3', label: 'Question 1 : Décrivez les enjeux principaux', type: 'textarea', required: true, placeholder: 'Développez votre argumentation...' },
-          { id: 'f-4', label: 'Question 2 : Choisissez la bonne méthode', type: 'radio', required: true, options: ['Méthode Directe (Recommandée)', 'Méthode Itérative', 'Méthode Hybride'] },
-          { id: 'f-5', label: 'Auto-évaluation de confiance', type: 'rating', required: false },
-        ];
+        title = isEn ? 'Knowledge Evaluation & Quiz' : 'Évaluation & Test de Connaissances';
+        slug = 'quiz-evaluation';
+        fields = isEn
+          ? [
+              { id: 'f-1', label: 'Candidate Full Name', type: 'text', required: true, placeholder: 'e.g. Sarah Johnson' },
+              { id: 'f-2', label: 'Student / Candidate ID', type: 'text', required: true, placeholder: 'e.g. STU-2026-88' },
+              { id: 'f-3', label: 'Question 1: Explain the primary challenge', type: 'textarea', required: true, placeholder: 'Develop your answer...' },
+              { id: 'f-4', label: 'Question 2: Select the correct methodology', type: 'radio', required: true, options: ['Direct Method (Recommended)', 'Iterative Method', 'Hybrid Approach'] },
+              { id: 'f-5', label: 'Confidence self-assessment', type: 'rating', required: false },
+            ]
+          : [
+              { id: 'f-1', label: 'Nom & Prénom du candidat', type: 'text', required: true, placeholder: 'ex: Sarah Johnson' },
+              { id: 'f-2', label: 'Numéro d\'immatriculation / Étudiant', type: 'text', required: true, placeholder: 'ex: ETU-2026-88' },
+              { id: 'f-3', label: 'Question 1 : Décrivez les enjeux principaux', type: 'textarea', required: true, placeholder: 'Développez votre argumentation...' },
+              { id: 'f-4', label: 'Question 2 : Choisissez la bonne méthode', type: 'radio', required: true, options: ['Méthode Directe (Recommandée)', 'Méthode Itérative', 'Méthode Hybride'] },
+              { id: 'f-5', label: 'Auto-évaluation de confiance', type: 'rating', required: false },
+            ];
       } else if (isResto) {
-        title = 'Enquête de Satisfaction & Avis Client';
-        slug = 'avis-clients-saveurs';
-        fields = [
-          { id: 'f-1', label: 'Votre nom (optionnel)', type: 'text', required: false, placeholder: 'ex: Marc' },
-          { id: 'f-2', label: 'Note globale de votre repas', type: 'rating', required: true },
-          { id: 'f-3', label: 'Qualité du service & accueil', type: 'radio', required: true, options: ['Excellent', 'Très bien', 'Moyen', 'À améliorer'] },
-          { id: 'f-4', label: 'Quel plat avez-vous le plus apprécié ?', type: 'text', required: false, placeholder: 'ex: Poulet braisé spécial' },
-          { id: 'f-5', label: 'Votre numéro WhatsApp pour recevoir nos offres', type: 'phone', required: false, placeholder: '+229 ...' },
-        ];
+        title = isEn ? 'Customer Satisfaction & Food Feedback' : 'Enquête de Satisfaction & Avis Client';
+        slug = 'customer-feedback';
+        fields = isEn
+          ? [
+              { id: 'f-1', label: 'Your Name (optional)', type: 'text', required: false, placeholder: 'e.g. Alex' },
+              { id: 'f-2', label: 'Overall Experience Rating', type: 'rating', required: true },
+              { id: 'f-3', label: 'Service & Hospitality Quality', type: 'radio', required: true, options: ['Excellent', 'Very Good', 'Average', 'Needs Improvement'] },
+              { id: 'f-4', label: 'What dish did you enjoy most?', type: 'text', required: false, placeholder: 'e.g. Chef Special' },
+              { id: 'f-5', label: 'Phone or WhatsApp for special offers', type: 'phone', required: false, placeholder: '+1 ...' },
+            ]
+          : [
+              { id: 'f-1', label: 'Votre nom (optionnel)', type: 'text', required: false, placeholder: 'ex: Marc' },
+              { id: 'f-2', label: 'Note globale de votre repas', type: 'rating', required: true },
+              { id: 'f-3', label: 'Qualité du service & accueil', type: 'radio', required: true, options: ['Excellent', 'Très bien', 'Moyen', 'À améliorer'] },
+              { id: 'f-4', label: 'Quel plat avez-vous le plus apprécié ?', type: 'text', required: false, placeholder: 'ex: Poulet braisé spécial' },
+              { id: 'f-5', label: 'Votre numéro WhatsApp pour recevoir nos offres', type: 'phone', required: false, placeholder: '+229 ...' },
+            ];
       } else {
-        title = isEvent ? 'Formulaire d\'Inscription Événement' : 'Formulaire de Contact & Réservation';
-        slug = isEvent ? 'inscription-evenement-2026' : 'contact-pro-blipzy';
-        fields = [
-          { id: 'f-1', label: 'Nom complet', type: 'text', required: true, placeholder: 'ex: Alex Koffi' },
-          { id: 'f-2', label: 'Adresse email professionnelle', type: 'email', required: true, placeholder: 'alex@example.com' },
-          { id: 'f-3', label: 'Numéro WhatsApp', type: 'phone', required: true, placeholder: '+229 01 02 03 04' },
-          { id: 'f-4', label: 'Option de participation', type: 'select', required: true, options: ['Pass Standard', 'Pass VIP', 'Délégation'] },
-          { id: 'f-5', label: 'Remarques ou besoins particuliers', type: 'textarea', required: false, placeholder: 'Détails supplémentaires...' },
-        ];
+        title = isEvent
+          ? (isEn ? 'Event Registration Form' : 'Formulaire d\'Inscription Événement')
+          : (isEn ? 'Contact & Inquiry Form' : 'Formulaire de Contact & Réservation');
+        slug = isEvent ? 'event-registration' : 'contact-pro';
+        fields = isEn
+          ? [
+              { id: 'f-1', label: 'Full Name', type: 'text', required: true, placeholder: 'e.g. John Doe' },
+              { id: 'f-2', label: 'Business Email', type: 'email', required: true, placeholder: 'john@example.com' },
+              { id: 'f-3', label: 'Phone / WhatsApp Number', type: 'phone', required: true, placeholder: '+1 555 0192' },
+              { id: 'f-4', label: 'Participation Tier', type: 'select', required: true, options: ['Standard Pass', 'VIP Access', 'Delegation'] },
+              { id: 'f-5', label: 'Special notes or inquiries', type: 'textarea', required: false, placeholder: 'Additional details...' },
+            ]
+          : [
+              { id: 'f-1', label: 'Nom complet', type: 'text', required: true, placeholder: 'ex: Alex Koffi' },
+              { id: 'f-2', label: 'Adresse email professionnelle', type: 'email', required: true, placeholder: 'alex@example.com' },
+              { id: 'f-3', label: 'Numéro WhatsApp', type: 'phone', required: true, placeholder: '+229 01 02 03 04' },
+              { id: 'f-4', label: 'Option de participation', type: 'select', required: true, options: ['Pass Standard', 'Pass VIP', 'Délégation'] },
+              { id: 'f-5', label: 'Remarques ou besoins particuliers', type: 'textarea', required: false, placeholder: 'Détails supplémentaires...' },
+            ];
       }
 
+      const randomSuffix = Math.random().toString(36).substring(2, 6);
       return {
         type: 'form',
-        summary: `Formulaire "${title}" avec ${fields.length} champs et validation optimisée.`,
+        summary: isEn
+          ? `Custom form "${title}" configured with ${fields.length} optimized fields.`
+          : `Formulaire "${title}" avec ${fields.length} champs et validation optimisée.`,
         data: {
           title,
-          description: `Remplissez ce formulaire en 1 minute. Réponses enregistrées directement dans Blipzy.`,
-          slug: `${slug}-${Math.floor(100 + Math.random() * 900)}`,
-          submitButtonText: isExam ? 'Valider et soumettre l\'examen' : 'Envoyer ma réponse',
-          successMessage: 'Votre soumission a été enregistrée avec succès ! Merci de votre confiance.',
+          description: isEn
+            ? `Complete this form in 1 minute. Responses are stored directly in your Blipzy dashboard.`
+            : `Remplissez ce formulaire en 1 minute. Réponses enregistrées directement dans Blipzy.`,
+          slug: `${slug}-${randomSuffix}`,
+          submitButtonText: isExam
+            ? (isEn ? 'Submit Quiz Answers' : 'Valider et soumettre l\'examen')
+            : (isEn ? 'Submit Response' : 'Envoyer ma réponse'),
+          successMessage: isEn
+            ? 'Your response was successfully recorded! Thank you.'
+            : 'Votre soumission a été enregistrée avec succès ! Merci de votre confiance.',
           isExamMode: isExam,
           timeLimitMinutes: isExam ? 30 : null,
           blockCopyPaste: isExam,
@@ -374,14 +457,17 @@ Réponds UNIQUEMENT en JSON pur sans backticks markdown.`;
     if (type === 'qr') {
       const isWifi = lower.includes('wifi') || lower.includes('box');
       const isWa = lower.includes('whatsapp') || lower.includes('wa.me');
+      const randomSuffix = Math.random().toString(36).substring(2, 6);
 
       if (isWifi) {
         return {
           type: 'qr',
-          summary: 'QR Code WiFi généré avec configuration WPA automatique.',
+          summary: isEn
+            ? 'High-speed Guest WiFi QR Code ready for instant scanning.'
+            : 'QR Code WiFi généré avec configuration WPA automatique.',
           data: {
-            title: 'Accès Réseau WiFi Invités',
-            slug: `wifi-invite-${Math.floor(100 + Math.random() * 900)}`,
+            title: isEn ? 'Guest High-Speed WiFi Access' : 'Accès Réseau WiFi Invités',
+            slug: `wifi-${randomSuffix}`,
             type: 'WIFI',
             content: 'WIFI:T:WPA;S:Blipzy-Guest-HighSpeed;P:blipzy2026;;',
             destinationUrl: null,
@@ -394,15 +480,21 @@ Réponds UNIQUEMENT en JSON pur sans backticks markdown.`;
         };
       }
 
+      // Extraction de l'URL cible si fournie dans le prompt
+      const urlMatch = prompt.match(/https?:\/\/[^\s"'<>]+/i);
+      const targetUrl = urlMatch ? urlMatch[0] : (isWa ? 'https://wa.me/22900000000?text=Hello' : 'https://blipzy-ecru.vercel.app');
+
       return {
         type: 'qr',
-        summary: 'QR Code Dynamique prêt pour impression haute résolution.',
+        summary: isEn
+          ? 'Dynamic QR Code configured with high-resolution vector output.'
+          : 'QR Code Dynamique prêt pour impression haute résolution.',
         data: {
-          title: 'QR Code Campagne Blipzy',
-          slug: `qr-campagne-${Math.floor(100 + Math.random() * 900)}`,
+          title: isEn ? 'Dynamic Campaign QR Code' : 'QR Code Campagne Blipzy',
+          slug: `qr-${randomSuffix}`,
           type: isWa ? 'WHATSAPP' : 'URL',
-          content: isWa ? 'https://wa.me/22900000000?text=Bonjour%20Blipzy' : 'https://blipzy-ecru.vercel.app',
-          destinationUrl: 'https://blipzy-ecru.vercel.app',
+          content: targetUrl,
+          destinationUrl: targetUrl,
           isDynamic: true,
           foreground: '#2563EB',
           background: '#FFFFFF',
@@ -413,20 +505,31 @@ Réponds UNIQUEMENT en JSON pur sans backticks markdown.`;
     }
 
     // Lien court
-    const urlMatch = prompt.match(/https?:\/\/[^\s]+/i);
+    const urlMatch = prompt.match(/https?:\/\/[^\s"'<>]+/i);
     const targetUrl = urlMatch ? urlMatch[0] : 'https://blipzy-ecru.vercel.app';
-    const slug = `promo-${Math.floor(100 + Math.random() * 900)}`;
+    const randomSuffix = Math.random().toString(36).substring(2, 6);
+
+    // Extraction d'un titre représentatif
+    let linkTitle = isEn ? 'Shortened Campaign Link' : 'Lien Court Optimisé';
+    if (urlMatch) {
+      try {
+        const parsedUrl = new URL(urlMatch[0]);
+        linkTitle = isEn ? `Link to ${parsedUrl.hostname}` : `Lien vers ${parsedUrl.hostname}`;
+      } catch (_) {}
+    }
 
     return {
       type: 'link',
-      summary: `Lien court optimisé avec balises UTM pour le tracking.`,
+      summary: isEn
+        ? `Optimized short link generated with analytics and UTM parameters.`
+        : `Lien court optimisé avec balises UTM pour le tracking.`,
       data: {
-        title: 'Lien Campagne Accélérée',
+        title: linkTitle,
         originalUrl: targetUrl,
-        slug,
-        utmSource: lower.includes('facebook') ? 'facebook' : lower.includes('whatsapp') ? 'whatsapp' : 'social',
+        slug: `link-${randomSuffix}`,
+        utmSource: lower.includes('facebook') ? 'facebook' : lower.includes('whatsapp') ? 'whatsapp' : lower.includes('twitter') || lower.includes('x') ? 'x' : 'social',
         utmMedium: 'cpc',
-        utmCampaign: 'croissance_2026',
+        utmCampaign: 'growth_2026',
       },
     };
   }
