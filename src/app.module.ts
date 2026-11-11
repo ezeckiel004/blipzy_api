@@ -12,6 +12,7 @@ import { WorkspacesModule } from './modules/workspaces/workspaces.module.js';
 import { AdminModule } from './modules/admin/admin.module.js';
 import { SearchModule } from './modules/search/search.module.js';
 import { PaymentsModule } from './modules/payments/payments.module.js';
+import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 
@@ -33,6 +34,7 @@ import { AppService } from './app.service.js';
     AdminModule,
     SearchModule,
     PaymentsModule,
+    AiAssistantModule,
   ],
   controllers: [AppController],
   providers: [AppService],
