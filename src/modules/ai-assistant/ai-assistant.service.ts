@@ -57,7 +57,7 @@ export class AiAssistantService {
   }
 
   /**
-   * Génération via Google Gemini (avec bascule automatique 2.0-flash -> 1.5-flash)
+   * Génération via Google Gemini (avec bascule rapide et timeout strict)
    */
   private async generateWithGemini(
     prompt: string,
@@ -65,13 +65,9 @@ export class AiAssistantService {
     apiKey: string,
   ): Promise<AiGeneratedResponse> {
     const systemPrompt = this.buildSystemPrompt(mode);
-    const candidateModels = [
-      'gemini-3.8-flash',
-      'gemini-flash-latest',
-      'gemini-2.0-flash',
-      'gemini-2.5-flash-lite',
-      'gemini-1.5-flash',
-    ];
+
+    // Modèles prioritaires rapides
+    const candidateModels = ['gemini-1.5-flash', 'gemini-2.0-flash'];
     let lastError: any = null;
 
     for (const model of candidateModels) {
@@ -94,10 +90,12 @@ export class AiAssistantService {
           },
         };
 
+        // Timeout strict de 3.5 secondes par tentative pour éviter que l'utilisateur attende indéfiniment
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
+          signal: AbortSignal.timeout(3500),
         });
 
         if (!res.ok) {
@@ -128,7 +126,7 @@ export class AiAssistantService {
         return this.normalizeAiResponse(parsed, prompt, mode);
       } catch (err: any) {
         lastError = err;
-        this.logger.warn(`Échec avec le modèle ${model}: ${err?.message}`);
+        this.logger.warn(`Échec avec le modèle ${model} (${err?.message || err})`);
       }
     }
 
