@@ -22,14 +22,25 @@ export class AiAssistantService {
     const prompt = dto.prompt.trim();
     const mode = dto.mode || AiGenerationMode.AUTO;
 
-    const geminiKey = this.configService.get<string>('GEMINI_API_KEY');
-    const groqKey = this.configService.get<string>('GROQ_API_KEY');
+    const geminiKey =
+      this.configService.get<string>('GEMINI_API_KEY') ||
+      this.configService.get<string>('GOOGLE_API_KEY') ||
+      this.configService.get<string>('GEMINI_KEY') ||
+      this.configService.get<string>('GOOGLE_GEMINI_API_KEY') ||
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GEMINI_KEY ||
+      process.env.GOOGLE_GEMINI_API_KEY;
+
+    const groqKey =
+      this.configService.get<string>('GROQ_API_KEY') ||
+      process.env.GROQ_API_KEY;
 
     if (geminiKey) {
       try {
         return await this.generateWithGemini(prompt, mode, geminiKey);
       } catch (err: any) {
-        this.logger.warn(`Erreur Gemini API (${err?.message}), bascule sur fallback ou Groq...`);
+        this.logger.warn(`Erreur Gemini API (${err?.message}), bascule sur Groq ou fallback...`);
       }
     }
 
@@ -46,7 +57,7 @@ export class AiAssistantService {
   }
 
   /**
-   * Génération via Google Gemini 2.0 Flash
+   * Génération via Google Gemini (avec bascule automatique 2.0-flash -> 1.5-flash)
    */
   private async generateWithGemini(
     prompt: string,
@@ -54,41 +65,68 @@ export class AiAssistantService {
     apiKey: string,
   ): Promise<AiGeneratedResponse> {
     const systemPrompt = this.buildSystemPrompt(mode);
+    const candidateModels = ['gemini-2.0-flash', 'gemini-1.5-flash'];
+    let lastError: any = null;
 
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+    for (const model of candidateModels) {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
-    const body = {
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: `${systemPrompt}\n\nDemande de l'utilisateur: "${prompt}"` }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
-    };
+        const body = {
+          system_instruction: {
+            parts: [{ text: systemPrompt }],
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: `Demande de l'utilisateur: "${prompt}"` }],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+          },
+        };
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gemini status ${res.status}: ${errText}`);
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`Gemini [${model}] status ${res.status}: ${errText}`);
+        }
+
+        const json = await res.json();
+        const candidateText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!candidateText) {
+          throw new Error(`Aucune réponse reçue du modèle ${model}.`);
+        }
+
+        // Nettoyage robuste des balises markdown éventuelles (```json ... ```)
+        let cleaned = candidateText.trim();
+        if (cleaned.startsWith('```json')) {
+          cleaned = cleaned.replace(/^```json\s*/i, '').replace(/```\s*$/i, '');
+        } else if (cleaned.startsWith('```')) {
+          cleaned = cleaned.replace(/^```\s*/i, '').replace(/```\s*$/i, '');
+        }
+        const firstBrace = cleaned.indexOf('{');
+        const lastBrace = cleaned.lastIndexOf('}');
+        if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+          cleaned = cleaned.substring(firstBrace, lastBrace + 1);
+        }
+
+        const parsed = JSON.parse(cleaned);
+        return this.normalizeAiResponse(parsed, prompt, mode);
+      } catch (err: any) {
+        lastError = err;
+        this.logger.warn(`Échec avec le modèle ${model}: ${err?.message}`);
+      }
     }
 
-    const json = await res.json();
-    const candidateText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!candidateText) {
-      throw new Error('Aucune réponse générée par Gemini.');
-    }
-
-    const parsed = JSON.parse(candidateText);
-    return this.normalizeAiResponse(parsed, prompt, mode);
+    throw lastError || new Error('Impossible de générer avec Gemini.');
   }
 
   /**
@@ -206,12 +244,10 @@ Réponds UNIQUEMENT en JSON pur sans backticks markdown.`;
     const data = parsed.data || {};
     const summary = parsed.summary || 'Ressource conçue sur mesure par l\'Assistant IA Blipzy.';
 
-    // Normalisation des slugs
-    if (data.slug) {
-      data.slug = this.slugify(data.slug);
-    } else {
-      data.slug = this.slugify(data.title || 'blipzy-ai-asset');
-    }
+    // Normalisation des slugs avec suffixe aléatoire pour garantir l'unicité et éviter les erreurs de conflit 409
+    const baseSlug = this.slugify(data.slug || data.title || 'blipzy-ai-asset');
+    const randomSuffix = Math.random().toString(36).substring(2, 6);
+    data.slug = `${baseSlug}-${randomSuffix}`;
 
     if (type === 'form') {
       if (!Array.isArray(data.fieldsConfig) || data.fieldsConfig.length === 0) {
