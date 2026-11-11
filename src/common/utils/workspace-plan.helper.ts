@@ -156,7 +156,15 @@ export async function resolveEffectivePlan(
       await checkAndApplyExpiration(prisma, ownerMember.user);
     }
 
-    const effectivePlan = (ownerMember?.user?.plan || user.plan || 'FREE').toUpperCase() as
+    const planTiers: Record<string, number> = {
+      FREE: 0,
+      STARTER: 1,
+      PRO: 2,
+      BUSINESS: 3,
+    };
+    const ownerPlan = (ownerMember?.user?.plan || 'FREE').toUpperCase();
+    const userDirectPlan = (user.plan || 'FREE').toUpperCase();
+    const effectivePlan = (planTiers[userDirectPlan] >= (planTiers[ownerPlan] || 0) ? userDirectPlan : ownerPlan) as
       | 'FREE'
       | 'STARTER'
       | 'PRO'

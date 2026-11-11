@@ -34,13 +34,24 @@ export class AiAssistantController {
     @Query('workspaceId') queryWsId?: string,
     @Headers('x-workspace-id') headerWsId?: string,
   ) {
+    const dbUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, plan: true, role: true },
+    });
+
     const ctx = await resolveEffectivePlan(this.prisma, userId, queryWsId || headerWsId);
-    const hasProAccess = ctx.role === 'ADMIN' || ctx.plan === 'PRO' || ctx.plan === 'BUSINESS';
+
+    const userPlan = (dbUser?.plan || '').toUpperCase();
+    const userRole = (dbUser?.role || '').toUpperCase();
+    const isDirectPro = userRole === 'ADMIN' || userPlan === 'PRO' || userPlan === 'BUSINESS';
+
+    const hasProAccess = isDirectPro || ctx.role === 'ADMIN' || ctx.plan === 'PRO' || ctx.plan === 'BUSINESS';
+    const effectivePlan = isDirectPro ? (userPlan === 'BUSINESS' ? 'BUSINESS' : 'PRO') : ctx.plan;
 
     return {
       hasProAccess,
-      plan: ctx.plan,
-      role: ctx.role,
+      plan: effectivePlan,
+      role: isDirectPro && userRole === 'ADMIN' ? 'ADMIN' : ctx.role,
       message: hasProAccess
         ? 'Assistant IA actif pour votre compte Pro.'
         : 'Fonctionnalité réservée aux membres Pro et Business.',

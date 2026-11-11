@@ -16,8 +16,17 @@ export class ProPlanGuard implements CanActivate {
     const workspaceId = request.headers['x-workspace-id'] || request.query?.workspaceId;
     const ctx = await resolveEffectivePlan(this.prisma, user.id, workspaceId);
 
+    // Vérification directe sur l'utilisateur en base de données
+    const dbUser = await this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: { id: true, plan: true, role: true },
+    });
+    const directPlan = (dbUser?.plan || user.plan || '').toUpperCase();
+    const directRole = (dbUser?.role || user.role || '').toUpperCase();
+    const isDirectPro = directRole === 'ADMIN' || directPlan === 'PRO' || directPlan === 'BUSINESS';
+
     // Les administrateurs et les utilisateurs abonnés Pro ou Business ont accès
-    if (ctx.role === 'ADMIN' || ctx.plan === 'PRO' || ctx.plan === 'BUSINESS') {
+    if (isDirectPro || ctx.role === 'ADMIN' || ctx.plan === 'PRO' || ctx.plan === 'BUSINESS') {
       request.workspaceContext = ctx;
       return true;
     }
