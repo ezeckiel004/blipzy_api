@@ -407,5 +407,199 @@ export class MailService {
       text: `Message de support de ${userName} (${user.email}) : ${subject}\n\n${message}`,
     });
   }
+
+  /**
+   * Notification au propriétaire d'un formulaire lors d'une nouvelle réponse reçue
+   */
+  async sendFormSubmissionEmail(params: {
+    ownerEmail: string;
+    ownerName?: string | null;
+    formTitle: string;
+    formId: string;
+    formSlug: string;
+    submissionDate: Date;
+    fields: Array<{ label: string; value: any; type?: string }>;
+    examMetrics?: {
+      isDisqualified?: boolean;
+      tabSwitchCount?: number;
+      durationSeconds?: number;
+    } | null;
+    ipAddress?: string | null;
+  }): Promise<boolean> {
+    const {
+      ownerEmail,
+      ownerName,
+      formTitle,
+      formId,
+      submissionDate,
+      fields,
+      examMetrics,
+      ipAddress,
+    } = params;
+
+    if (!ownerEmail) return false;
+
+    const displayName = ownerName || 'Créateur';
+    const appUrl =
+      this.configService.get<string>('FRONTEND_URL') || 'https://blipzy-ecru.vercel.app';
+    const responsesUrl = `${appUrl}/app/forms/${formId}/responses`;
+    const dateFormatted = submissionDate.toLocaleString('fr-FR', {
+      timeZone: 'Africa/Porto-Novo',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+
+    const isExam = Boolean(examMetrics);
+    const isDisqualified = Boolean(examMetrics?.isDisqualified);
+
+    // Construction HTML du tableau des réponses
+    const fieldsRowsHtml = fields && fields.length > 0
+      ? fields
+          .map((f, index) => {
+            let displayVal: string;
+            if (f.value === undefined || f.value === null || f.value === '') {
+              displayVal = '<span style="color: #64748B; font-style: italic;">Non renseigné</span>';
+            } else if (Array.isArray(f.value)) {
+              displayVal = f.value.length > 0
+                ? f.value.map((v) => String(v)).join(', ')
+                : '<span style="color: #64748B; font-style: italic;">Aucun choix sélectionné</span>';
+            } else if (typeof f.value === 'boolean') {
+              displayVal = f.value ? '✅ Oui' : '❌ Non';
+            } else if (typeof f.value === 'string' && f.value.startsWith('http')) {
+              displayVal = `<a href="${f.value}" target="_blank" style="color: #38BDF8; text-decoration: underline; word-break: break-all;">${f.value} ↗</a>`;
+            } else {
+              displayVal = String(f.value).replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>');
+            }
+
+            const bg = index % 2 === 0 ? '#111827' : '#0B1220';
+            return `
+              <tr style="background-color: ${bg}; border-bottom: 1px solid #1E293B;">
+                <td style="padding: 12px 16px; color: #94A3B8; font-size: 13px; font-weight: 600; vertical-align: top; width: 38%;">
+                  ${f.label}
+                </td>
+                <td style="padding: 12px 16px; color: #F8FAFC; font-size: 14px; font-weight: 500; vertical-align: top;">
+                  ${displayVal}
+                </td>
+              </tr>
+            `;
+          })
+          .join('')
+      : `
+        <tr style="background-color: #111827;">
+          <td colspan="2" style="padding: 16px; text-align: center; color: #64748B; font-style: italic;">
+            Aucune donnée de champ soumise.
+          </td>
+        </tr>
+      `;
+
+    // Métriques du mode examen si applicable
+    let examMetricsHtml = '';
+    if (isExam && examMetrics) {
+      const minutes = Math.floor((examMetrics.durationSeconds || 0) / 60);
+      const seconds = (examMetrics.durationSeconds || 0) % 60;
+      const durationStr = `${minutes} min ${seconds} sec`;
+
+      examMetricsHtml = `
+        <div style="background-color: ${isDisqualified ? 'rgba(239, 68, 68, 0.1)' : 'rgba(56, 189, 248, 0.08)'}; border: 1px solid ${isDisqualified ? '#EF4444' : '#2563EB'}; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+            <span style="font-size: 12px; font-weight: 700; color: ${isDisqualified ? '#EF4444' : '#38BDF8'}; text-transform: uppercase; letter-spacing: 0.5px;">
+              🛡️ Surveillance Examen
+            </span>
+            ${
+              isDisqualified
+                ? '<span style="background-color: #EF4444; color: #FFFFFF; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px;">DISQUALIFIÉ</span>'
+                : '<span style="background-color: #10B981; color: #FFFFFF; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px;">SOUMIS AVEC SUCCÈS</span>'
+            }
+          </div>
+          <table style="width: 100%; font-size: 13px; color: #CBD5E1;">
+            <tr>
+              <td style="padding: 4px 0; color: #94A3B8; width: 45%;">Temps passé :</td>
+              <td style="padding: 4px 0; font-weight: 600; color: #F8FAFC;">${durationStr}</td>
+            </tr>
+            <tr>
+              <td style="padding: 4px 0; color: #94A3B8;">Sorties de page / onglet :</td>
+              <td style="padding: 4px 0; font-weight: 600; color: ${examMetrics.tabSwitchCount && examMetrics.tabSwitchCount > 0 ? '#F59E0B' : '#10B981'};">
+                ${examMetrics.tabSwitchCount || 0} fois
+              </td>
+            </tr>
+          </table>
+        </div>
+      `;
+    }
+
+    const html = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #080B12; color: #F5F7FA; padding: 40px 20px;">
+        <div style="max-width: 620px; margin: 0 auto; background-color: #0D1320; border: 1px solid #263247; border-radius: 20px; padding: 32px; box-shadow: 0 16px 40px rgba(0,0,0,0.6);">
+          
+          <!-- En-tête -->
+          <div style="border-bottom: 1px solid #1B2535; padding-bottom: 20px; margin-bottom: 24px; display: flex; align-items: center; justify-content: space-between;">
+            <div>
+              <span style="color: #2F6FFF; font-size: 22px; font-weight: 900; letter-spacing: -0.5px;">BLIPZY</span>
+              <span style="color: #64748B; font-size: 12px; margin-left: 8px;">• Formulaires</span>
+            </div>
+            <span style="background-color: #151C2B; border: 1px solid #263247; color: #38BDF8; font-size: 11px; padding: 4px 10px; border-radius: 9999px; font-weight: 600;">
+              Nouvelle réponse
+            </span>
+          </div>
+
+          <!-- Titre principal -->
+          <h2 style="font-size: 20px; color: #F8FAFC; margin: 0 0 8px 0; font-weight: 800;">
+            Nouvelle réponse reçue ! 🚀
+          </h2>
+          <p style="color: #94A3B8; font-size: 14px; line-height: 1.5; margin: 0 0 20px 0;">
+            Bonjour <strong style="color: #F8FAFC;">${displayName}</strong>, quelqu'un vient de soumettre une nouvelle réponse à votre formulaire <strong style="color: #38BDF8;">« ${formTitle} »</strong>.
+          </p>
+
+          ${examMetricsHtml}
+
+          <!-- Tableau des réponses -->
+          <div style="border: 1px solid #1E293B; border-radius: 14px; overflow: hidden; margin-bottom: 24px;">
+            <div style="background-color: #151F30; padding: 12px 16px; border-bottom: 1px solid #1E293B;">
+              <span style="color: #F8FAFC; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">
+                Détail des réponses
+              </span>
+            </div>
+            <table style="width: 100%; border-collapse: collapse; text-align: left;">
+              <tbody>
+                ${fieldsRowsHtml}
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Métadonnées additionnelles -->
+          <div style="background-color: #111827; border-radius: 10px; padding: 12px 16px; margin-bottom: 24px; font-size: 12px; color: #64748B;">
+            <span>📅 Reçu le : <strong style="color: #94A3B8;">${dateFormatted}</strong></span>
+            ${ipAddress ? `<span style="margin-left: 16px;">🌐 IP : <strong style="color: #94A3B8;">${ipAddress}</strong></span>` : ''}
+          </div>
+
+          <!-- Bouton CTA -->
+          <div style="text-align: center; margin-bottom: 28px;">
+            <a href="${responsesUrl}" style="background-color: #2F6FFF; color: #FFFFFF; text-decoration: none; padding: 14px 32px; border-radius: 9999px; font-weight: 700; font-size: 14px; display: inline-block; box-shadow: 0 4px 20px rgba(47,111,255,0.4);">
+              Voir toutes les réponses dans le Dashboard →
+            </a>
+          </div>
+
+          <!-- Footer -->
+          <hr style="border: none; border-top: 1px solid #1B2535; margin: 24px 0;" />
+          <p style="color: #64748B; font-size: 11px; text-align: center; margin: 0; line-height: 1.5;">
+            Vous recevez cet email car vous êtes le propriétaire de ce formulaire sur <a href="${appUrl}" style="color: #38BDF8; text-decoration: none;">Blipzy</a>.<br/>
+            Tous les formulaires et leurs exports CSV sont synchronisés en direct.
+          </p>
+        </div>
+      </div>
+    `;
+
+    const textLines = fields.map((f) => `- ${f.label} : ${Array.isArray(f.value) ? f.value.join(', ') : f.value}`).join('\n');
+    const subject = isExam
+      ? `📝 [Examen] Nouvelle copie reçue : « ${formTitle} »`
+      : `🔔 Nouvelle réponse reçue : « ${formTitle} »`;
+
+    return await this.sendMail({
+      to: ownerEmail,
+      subject,
+      html,
+      text: `Nouvelle réponse reçue pour votre formulaire "${formTitle}" :\n\n${textLines}\n\nConsultez l'ensemble des réponses sur : ${responsesUrl}`,
+    });
+  }
 }
 

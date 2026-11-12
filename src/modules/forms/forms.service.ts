@@ -3,11 +3,13 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import * as path from 'path';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { R2StorageService } from '../files/storage/r2-storage.service.js';
+import { MailService } from '../../common/mail/mail.service.js';
 import {
   CreateFormDto,
   FormFieldDefinition,
@@ -28,9 +30,12 @@ const PLAN_FORM_LIMITS: Record<string, PlanFormLimits> = {
 
 @Injectable()
 export class FormsService {
+  private readonly logger = new Logger(FormsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly r2Storage: R2StorageService,
+    private readonly mailService: MailService,
   ) {}
 
   /**
@@ -474,6 +479,15 @@ export class FormsService {
           { id: decodedSlug },
         ],
       },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            name: true,
+          },
+        },
+      },
     });
 
     if (!form) {
@@ -547,6 +561,59 @@ export class FormsService {
         data: { submissionsCount: { increment: 1 } },
       }),
     ]);
+
+    // Préparation des données pour l'email de notification au propriétaire
+    const submittedFields: Array<{ label: string; value: any; type?: string }> = [];
+    const knownFieldIds = new Set<string>();
+
+    for (const field of fields) {
+      if (field.type === 'section') continue;
+      knownFieldIds.add(field.id);
+      const val = dto.data ? dto.data[field.id] : undefined;
+      submittedFields.push({
+        label: field.label || field.id,
+        value: val,
+        type: field.type,
+      });
+    }
+
+    // Capture des champs additionnels éventuels (hors métriques internes)
+    if (dto.data) {
+      for (const [key, val] of Object.entries(dto.data)) {
+        if (key === '_examMetrics' || knownFieldIds.has(key)) continue;
+        submittedFields.push({
+          label: key,
+          value: val,
+        });
+      }
+    }
+
+    // Envoi de la notification par email au propriétaire du formulaire (non-bloquant)
+    if (form.user?.email) {
+      this.mailService
+        .sendFormSubmissionEmail({
+          ownerEmail: form.user.email,
+          ownerName: form.user.name,
+          formTitle: form.title,
+          formId: form.id,
+          formSlug: form.slug,
+          submissionDate: new Date(),
+          fields: submittedFields,
+          examMetrics: dto.examMetrics || null,
+          ipAddress: reqInfo?.ip || null,
+        })
+        .then((sent) => {
+          if (sent) {
+            this.logger.log(`📧 Notification de soumission envoyée à ${form.user?.email} pour « ${form.title} »`);
+          }
+        })
+        .catch((err) => {
+          this.logger.error(
+            `Erreur lors de l'envoi de l'email au propriétaire (${form.user?.email}):`,
+            err?.message || err,
+          );
+        });
+    }
 
     return {
       success: true,
