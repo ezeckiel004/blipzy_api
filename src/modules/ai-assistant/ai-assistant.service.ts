@@ -1,11 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { AiGenerationMode, GenerateAiDto } from './dto/ai-assistant.dto.js';
+import { AiGenerationMode, ChatHistoryMessage, GenerateAiDto } from './dto/ai-assistant.dto.js';
 
 export interface AiGeneratedResponse {
-  type: 'form' | 'qr' | 'link';
+  type: 'chat' | 'form' | 'qr' | 'link';
   summary: string;
-  data: any;
+  data?: any;
   rawExplanation?: string;
 }
 
@@ -16,12 +16,13 @@ export class AiAssistantService {
   constructor(private readonly configService: ConfigService) {}
 
   /**
-   * Génère du contenu structuré (Lien, QR Code ou Formulaire) via l'IA
+   * Point d'entrée principal : conversation naturelle ou création d'actif
    */
   async generate(dto: GenerateAiDto): Promise<AiGeneratedResponse> {
     const prompt = dto.prompt.trim();
     const mode = dto.mode || AiGenerationMode.AUTO;
     const language = (dto.language || 'fr').toLowerCase();
+    const history = dto.history || [];
 
     const geminiKey =
       this.configService.get<string>('GEMINI_API_KEY') ||
@@ -39,44 +40,58 @@ export class AiAssistantService {
 
     if (geminiKey) {
       try {
-        return await this.generateWithGemini(prompt, mode, geminiKey, language);
+        return await this.generateWithGemini(prompt, mode, geminiKey, language, history);
       } catch (err: any) {
-        this.logger.warn(`Erreur Gemini API (${err?.message}), bascule sur Groq ou fallback...`);
+        this.logger.warn(`Erreur Gemini API (${err?.message}), tentative avec Groq ou fallback...`);
       }
     }
 
     if (groqKey) {
       try {
-        return await this.generateWithGroq(prompt, mode, groqKey, language);
+        return await this.generateWithGroq(prompt, mode, groqKey, language, history);
       } catch (err: any) {
         this.logger.warn(`Erreur Groq API (${err?.message}), bascule sur le moteur heuristique...`);
       }
     }
 
-    // Moteur heuristique / Fallback intelligent (permet au système de fonctionner immédiatement)
-    return this.generateHeuristic(prompt, mode, language);
+    // Moteur conversationnel & heuristique de pointe
+    return this.generateHeuristic(prompt, mode, language, history);
   }
 
   /**
-   * Génération via Google Gemini (avec bascule rapide et timeout strict)
+   * Génération via Google Gemini (avec historique multi-tours)
    */
   private async generateWithGemini(
     prompt: string,
     mode: AiGenerationMode,
     apiKey: string,
     language: string = 'fr',
+    history: ChatHistoryMessage[] = [],
   ): Promise<AiGeneratedResponse> {
     const systemPrompt = this.buildSystemPrompt(mode, language);
 
-    // Modèles prioritaires compatibles (testés avec succès sur votre clé)
     const candidateModels = [
-      'gemini-3.5-flash-lite',
-      'gemini-3.1-flash-lite',
-      'gemini-flash-latest',
+      'gemini-2.5-flash',
       'gemini-2.0-flash',
       'gemini-1.5-flash',
+      'gemini-flash-latest',
     ];
     let lastError: any = null;
+
+    // Construction de l'historique conversationnel pour Gemini
+    const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+
+    const recentHistory = history.slice(-6);
+    for (const msg of recentHistory) {
+      contents.push({
+        role: msg.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: msg.content }],
+      });
+    }
+    contents.push({
+      role: 'user',
+      parts: [{ text: prompt }],
+    });
 
     for (const model of candidateModels) {
       try {
@@ -86,24 +101,18 @@ export class AiAssistantService {
           system_instruction: {
             parts: [{ text: systemPrompt }],
           },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: `Demande de l'utilisateur: "${prompt}"` }],
-            },
-          ],
+          contents,
           generationConfig: {
             responseMimeType: 'application/json',
-            temperature: 0.2,
+            temperature: 0.65, // Température plus naturelle et vivante
           },
         };
 
-        // Timeout de 5 secondes par tentative
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(6500),
         });
 
         if (!res.ok) {
@@ -117,7 +126,6 @@ export class AiAssistantService {
           throw new Error(`Aucune réponse reçue du modèle ${model}.`);
         }
 
-        // Nettoyage robuste des balises markdown éventuelles (```json ... ```)
         let cleaned = candidateText.trim();
         if (cleaned.startsWith('```json')) {
           cleaned = cleaned.replace(/^```json\s*/i, '').replace(/```\s*$/i, '');
@@ -131,7 +139,7 @@ export class AiAssistantService {
         }
 
         const parsed = JSON.parse(cleaned);
-        return this.normalizeAiResponse(parsed, prompt, mode);
+        return this.normalizeAiResponse(parsed, prompt, mode, language);
       } catch (err: any) {
         lastError = err;
         this.logger.warn(`Échec avec le modèle ${model} (${err?.message || err})`);
@@ -149,8 +157,22 @@ export class AiAssistantService {
     mode: AiGenerationMode,
     apiKey: string,
     language: string = 'fr',
+    history: ChatHistoryMessage[] = [],
   ): Promise<AiGeneratedResponse> {
     const systemPrompt = this.buildSystemPrompt(mode, language);
+
+    const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+      { role: 'system', content: systemPrompt },
+    ];
+
+    const recentHistory = history.slice(-6);
+    for (const msg of recentHistory) {
+      messages.push({
+        role: msg.role === 'assistant' ? 'assistant' : 'user',
+        content: msg.content,
+      });
+    }
+    messages.push({ role: 'user', content: prompt });
 
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -160,14 +182,11 @@ export class AiAssistantService {
       },
       body: JSON.stringify({
         model: 'llama-3.3-70b-versatile',
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: prompt },
-        ],
+        messages,
         response_format: { type: 'json_object' },
-        temperature: 0.2,
+        temperature: 0.65,
       }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(7000),
     });
 
     if (!res.ok) {
@@ -178,115 +197,160 @@ export class AiAssistantService {
     const json = await res.json();
     const content = json?.choices?.[0]?.message?.content;
     const parsed = JSON.parse(content);
-    return this.normalizeAiResponse(parsed, prompt, mode);
+    return this.normalizeAiResponse(parsed, prompt, mode, language);
   }
 
   /**
-   * Construction du prompt système bilingue (Français & Anglais)
+   * Construction du prompt système bilingue avec personnalité riche et vivante
    */
   private buildSystemPrompt(mode: AiGenerationMode, language: string = 'fr'): string {
     const isEn = language.startsWith('en');
-    const langInstructions = isEn
-      ? `USER LANGUAGE IS ENGLISH. All generated titles, descriptions, question labels, choice options, placeholders, submitButtonText, and summary MUST be in ENGLISH.`
-      : `LA LANGUE DE L'UTILISATEUR EST LE FRANÇAIS. Tous les titres, descriptions, libellés de questions, options de choix, placeholders, submitButtonText et summary DOIVENT être en FRANÇAIS.`;
 
-    return `You are the expert AI Assistant of BLIPZY, the unified SaaS platform for Short Links, Dynamic QR Codes, and Forms.
+    return `Tu es Blipzy AI, le co-pilote intelligent, vivant, drôle et ultra-pertinent de la plateforme SaaS BLIPZY.
+Ton rôle est d'accompagner les utilisateurs, entrepreneurs, commerçants WhatsApp, formateurs, créateurs et agences dans leur croissance numérique.
 
-${langInstructions}
+${isEn ? 'IMPORTANT: THE USER LANGUAGE IS ENGLISH. Answer naturally and format all messages and metadata in ENGLISH.' : 'IMPORTANT: LA LANGUE DE L\'UTILISATEUR EST LE FRANÇAIS. Réponds naturellement et formate tous les messages et métadonnées en FRANÇAIS.'}
 
-CORE RULES:
-1. DETECT THE USER INTENT CAREFULLY:
-- If user wants a short link, URL shortener, link redirect, tracking link -> "type": "link".
-- If user wants a QR code, WiFi QR, vCard, WhatsApp QR, scan code -> "type": "qr".
-- If user wants a form, questionnaire, survey, feedback form, exam, quiz, registration form -> "type": "form".
-- If mode is specified as "${mode}" and is not "auto", force "type" to "${mode}".
+PERSONNALITÉ DE BLIPZY AI :
+- Tu as une personnalité captivante, chaleureuse, vive d'esprit, avec une touche d'humour bien dosée et un enthousiasme communicatif.
+- Tu ne parles JAMAIS comme un robot fade ou rigide. Tu es comme un partenaire de croissance digital brillant avec qui on prend plaisir à discuter.
+- Tu connais tout l'écosystème BLIPZY sur le bout des doigts :
+  1. Liens courts : ultra-rapides (< 200 ms via réseau mondial Cloudflare Edge), personnalisables avec des slugs percutants, tags UTM et traçabilité de clics géolocalisés.
+  2. QR codes dynamiques vectoriels (HD) : modifiables à distance à vie sans réimprimer les affiches ou emballages, personnalisation de couleurs et styles.
+  3. Partage de fichiers sécurisé : jusqu'à 2 Go, chiffrement de bout en bout AES-256, code PIN et auto-destruction programmable.
+  4. Formulaires intelligents & Mode Examen anti-triche : collecte d'inscriptions/avis, et mode examen surveillé avec verrouillage plein écran forcé, détection de changement d'onglet et minuteur strict.
+  5. Paiements hybrides : Mobile Money africain (MTN, Moov, Wave, Orange, Celtiis) et cartes bancaires internationales.
 
-2. ACCURATE ENTITY EXTRACTION (NO GENERIC MOCK DATA):
-- If the user provides a URL (e.g. https://wa.me/..., https://myportfolio.com), USE IT EXACTLY as "originalUrl" for link or "content" for QR.
-- If the user specifies fields/questions (e.g. "ask for email and favorite dish"), include EXACTLY those in "fieldsConfig".
-- Customize everything to the exact subject requested by the user.
+RÈGLE D'OR ABSOLUE D'INTENTION (CRITIQUE) :
+1. DISCUSSION & CONSEILS ("type": "chat") :
+- Si l'utilisateur te salue ("salut", "bonjour", "hello"), te pose une question générale, te demande des idées ("comment promouvoir mon restaurant ?", "quelles idées pour ma boutique WhatsApp ?"), te demande une blague, ou discute simplement sans ordonner une création immédiate :
+  -> Tu DOIS répondre en mode discussion naturelle.
+  -> Fais preuve d'esprit, d'idées concrètes et pertinentes, d'humour et d'empathie.
+  -> Propose des conseils stratégiques et termine de manière amicale en l'invitant à passer à l'action s'il le souhaite (ex: "Si tu veux, dis-moi juste 'crée-moi le lien' ou 'fais-moi le QR code' et je m'en occupe tout de suite !").
+  -> FORMAT :
+  {
+    "type": "chat",
+    "summary": "Ton texte de réponse complet, bien rédigé avec des retours à la ligne, aéré, vivant et engageant."
+  }
+  -> NE METS AUCUN OBJET "data" DANS CE CAS !
 
-JSON RESPONSE FORMAT:
-Respond with a strict raw JSON object without markdown fences:
+2. INSTRUCTION DE CRÉATION EXPLICITE ("type": "form" | "qr" | "link") :
+- Uniquement quand l'utilisateur demande EXPLICITEMENT de CRÉER ou GÉNÉRER quelque chose (ex: "crée-moi un lien pour...", "génère un QR code pour...", "fais-moi un formulaire...", "raccourcis mon URL...", "crée un quiz de 5 questions sur...").
+- FORMAT :
 {
   "type": "form" | "qr" | "link",
-  "summary": "${isEn ? 'A one-sentence summary in English explaining what was created' : 'Un résumé d\'une phrase en français expliquant ce qui a été créé'}",
+  "summary": "${isEn ? 'An enthusiastic summary explaining what was built and offering a growth tip' : 'Un message enthousiaste et clair expliquant ce qui a été créé avec un conseil d\'utilisation'}",
   "data": { ... }
 }
 
-If type === "form":
+DÉTAILS DES STRUCTURES DE DONNÉES SI TYPE !== "chat" :
+Si type === "form":
 {
-  "title": "${isEn ? 'Title in English' : 'Titre en français'}",
-  "description": "${isEn ? 'Description in English' : 'Description en français'}",
-  "slug": "url-slug",
-  "submitButtonText": "${isEn ? 'Submit' : 'Envoyer'}",
-  "successMessage": "${isEn ? 'Thank you! Your response has been recorded.' : 'Merci pour votre réponse !'}",
-  "isExamMode": boolean (true if exam, test or quiz mentioned),
+  "title": "${isEn ? 'Form Title' : 'Titre du formulaire'}",
+  "description": "${isEn ? 'Short clear description' : 'Courte description percutante'}",
+  "slug": "unique-slug",
+  "submitButtonText": "${isEn ? 'Submit' : 'Envoyer ma réponse'}",
+  "successMessage": "${isEn ? 'Thank you! Your response was recorded.' : 'Merci pour votre réponse !'}",
+  "isExamMode": boolean,
   "timeLimitMinutes": number or null,
   "blockCopyPaste": boolean,
   "fieldsConfig": [
     {
       "id": "f-1",
-      "label": "${isEn ? 'Question label in English' : 'Libellé de la question en français'}",
+      "label": "Libellé de la question",
       "type": "text" | "textarea" | "email" | "phone" | "number" | "select" | "radio" | "checkbox" | "rating" | "date",
       "required": boolean,
       "placeholder": string,
-      "options": ["Option 1", "Option 2"] (for select, radio, checkbox)
+      "options": ["Option A", "Option B"]
     }
   ]
 }
 
-If type === "qr":
+Si type === "qr":
 {
-  "title": "${isEn ? 'QR Code Name in English' : 'Nom du QR code en français'}",
+  "title": "${isEn ? 'QR Name' : 'Nom du QR code'}",
   "slug": "qr-slug",
   "type": "URL" | "WIFI" | "VCARD" | "WHATSAPP" | "EMAIL" | "PHONE" | "TEXT",
   "content": string,
   "destinationUrl": string or null,
   "isDynamic": boolean,
-  "foreground": "#071426" (or brand color),
+  "foreground": "#0070F3" (or appropriate brand color),
   "background": "#FFFFFF",
   "dotStyle": "ROUNDED" | "CLASSY" | "DOTS" | "SQUARE",
   "cornerStyle": "ROUNDED" | "DOT" | "SQUARE"
 }
 
-If type === "link":
+Si type === "link":
 {
-  "title": "${isEn ? 'Link Title in English' : 'Titre du lien en français'}",
+  "title": "${isEn ? 'Link Title' : 'Titre du lien court'}",
   "originalUrl": string,
   "slug": "link-slug",
   "utmSource": string or null,
   "utmMedium": string or null,
   "utmCampaign": string or null
-}`;
+}
+
+IMPORTANT: Renvoie STRICTEMENT un objet JSON valide, sans formatage markdown \`\`\`json.`;
   }
 
   /**
    * Normalisation et validation de la réponse JSON de l'IA
    */
-  private normalizeAiResponse(parsed: any, prompt: string, mode: AiGenerationMode): AiGeneratedResponse {
-    let type: 'form' | 'qr' | 'link' = parsed.type || 'form';
+  private normalizeAiResponse(
+    parsed: any,
+    prompt: string,
+    mode: AiGenerationMode,
+    language: string = 'fr',
+  ): AiGeneratedResponse {
+    const isEn = language.startsWith('en');
+
+    // 1. Détection du type CHAT
+    if (parsed.type === 'chat' || (!parsed.data && parsed.summary && mode === AiGenerationMode.AUTO)) {
+      return {
+        type: 'chat',
+        summary:
+          parsed.summary ||
+          parsed.message ||
+          (isEn
+            ? "I'm right here! Let's chat ideas or build your next high-converting asset."
+            : "Je suis là ! Parlons de tes idées ou créons ton prochain actif haute conversion."),
+      };
+    }
+
+    // 2. Détection du type de ressource concrète
+    let type: 'form' | 'qr' | 'link' = parsed.type || 'link';
 
     if (mode === AiGenerationMode.FORM) type = 'form';
     else if (mode === AiGenerationMode.QR) type = 'qr';
     else if (mode === AiGenerationMode.LINK) type = 'link';
 
     const data = parsed.data || {};
-    const summary = parsed.summary || 'Ressource conçue sur mesure par l\'Assistant IA Blipzy.';
+    const summary =
+      parsed.summary ||
+      (isEn
+        ? "Here is your custom asset, crafted and configured ready to share!"
+        : "Et voilà le travail ! Ta ressource est configurée et prête à être partagée.");
 
-    // Normalisation des slugs avec suffixe aléatoire pour garantir l'unicité et éviter les erreurs de conflit 409
-    const baseSlug = this.slugify(data.slug || data.title || 'blipzy-ai-asset');
+    // Suffixe aléatoire pour garantir des slugs uniques sans collision 409
+    const baseSlug = this.slugify(data.slug || data.title || 'blipzy-asset');
     const randomSuffix = Math.random().toString(36).substring(2, 6);
     data.slug = `${baseSlug}-${randomSuffix}`;
 
     if (type === 'form') {
       if (!Array.isArray(data.fieldsConfig) || data.fieldsConfig.length === 0) {
-        data.fieldsConfig = [
-          { id: 'f-1', label: 'Nom complet', type: 'text', required: true, placeholder: 'Votre nom' },
-          { id: 'f-2', label: 'Email', type: 'email', required: true, placeholder: 'votre@email.com' },
-          { id: 'f-3', label: 'Numéro WhatsApp', type: 'phone', required: false, placeholder: '+229 ...' },
-          { id: 'f-4', label: 'Message / Commentaires', type: 'textarea', required: false, placeholder: 'Vos remarques...' },
-        ];
+        data.fieldsConfig = isEn
+          ? [
+              { id: 'f-1', label: 'Full Name', type: 'text', required: true, placeholder: 'Your name' },
+              { id: 'f-2', label: 'Email Address', type: 'email', required: true, placeholder: 'you@example.com' },
+              { id: 'f-3', label: 'Phone / WhatsApp', type: 'phone', required: false, placeholder: '+1 ...' },
+              { id: 'f-4', label: 'Comments / Notes', type: 'textarea', required: false, placeholder: 'Your notes...' },
+            ]
+          : [
+              { id: 'f-1', label: 'Nom complet', type: 'text', required: true, placeholder: 'Votre nom' },
+              { id: 'f-2', label: 'Email', type: 'email', required: true, placeholder: 'votre@email.com' },
+              { id: 'f-3', label: 'Numéro WhatsApp', type: 'phone', required: false, placeholder: '+229 ...' },
+              { id: 'f-4', label: 'Message / Commentaires', type: 'textarea', required: false, placeholder: 'Vos remarques...' },
+            ];
       }
       data.fieldsConfig = data.fieldsConfig.map((f: any, idx: number) => ({
         id: f.id || `field-${idx + 1}`,
@@ -296,12 +360,12 @@ If type === "link":
         placeholder: f.placeholder || '',
         options: Array.isArray(f.options) ? f.options : undefined,
       }));
-      data.submitButtonText = data.submitButtonText || 'Envoyer ma réponse';
-      data.successMessage = data.successMessage || 'Merci pour votre réponse ! Vos données ont bien été enregistrées.';
+      data.submitButtonText = data.submitButtonText || (isEn ? 'Submit Response' : 'Envoyer ma réponse');
+      data.successMessage = data.successMessage || (isEn ? 'Thank you! Your submission has been saved.' : 'Merci pour votre réponse ! Vos données ont bien été enregistrées.');
       data.isExamMode = !!data.isExamMode;
     } else if (type === 'qr') {
       data.type = data.type || 'URL';
-      data.foreground = data.foreground || '#071426';
+      data.foreground = data.foreground || '#0070F3';
       data.background = data.background || '#FFFFFF';
       data.dotStyle = data.dotStyle || 'ROUNDED';
       data.cornerStyle = data.cornerStyle || 'ROUNDED';
@@ -312,7 +376,7 @@ If type === "link":
     } else if (type === 'link') {
       if (!data.originalUrl) {
         const urlMatch = prompt.match(/https?:\/\/[^\s]+/i);
-        data.originalUrl = urlMatch ? urlMatch[0] : 'https://';
+        data.originalUrl = urlMatch ? urlMatch[0] : 'https://blipzy.link';
       }
     }
 
@@ -324,13 +388,30 @@ If type === "link":
   }
 
   /**
-   * Moteur heuristique instantané de secours (Bilingue FR/EN & dynamique)
+   * Moteur heuristique instantané de secours : gère conversation ET création
    */
-  private generateHeuristic(prompt: string, mode: AiGenerationMode, language: string = 'fr'): AiGeneratedResponse {
+  private generateHeuristic(
+    prompt: string,
+    mode: AiGenerationMode,
+    language: string = 'fr',
+    history: ChatHistoryMessage[] = [],
+  ): AiGeneratedResponse {
     const lower = prompt.toLowerCase();
-    const isEn = language.startsWith('en') || /\b(create|make|build|generate|shorten|short|survey|exam|quiz)\b/i.test(prompt);
+    const isEn = language.startsWith('en');
 
-    // Détection rigoureuse du type
+    // Détection rigoureuse : Est-ce une intention explicite de création ?
+    const isExplicitCreation =
+      mode === AiGenerationMode.FORM ||
+      mode === AiGenerationMode.QR ||
+      mode === AiGenerationMode.LINK ||
+      /\b(créer?|crée|fais|fait|génère|générer|raccourcis|raccourcir|shorten|create|make|build|generate|add|nouveau|nouvelle)\b/i.test(prompt);
+
+    // Si ce n'est PAS une commande de création, répondre en mode CHAT créatif et engageant
+    if (!isExplicitCreation && mode === AiGenerationMode.AUTO) {
+      return this.handleConversationalChat(lower, prompt, isEn);
+    }
+
+    // Sinon, génération d'actif concrète
     let type: 'form' | 'qr' | 'link' = 'form';
     if (mode === AiGenerationMode.QR || lower.includes('qr') || lower.includes('wifi') || lower.includes('vcard') || lower.includes('flashcode')) {
       type = 'qr';
@@ -356,14 +437,13 @@ If type === "link":
     ) {
       type = 'form';
     } else {
-      // Si une URL est présente mais aucun mot-clé de formulaire, orienter vers un lien
       const hasUrl = /https?:\/\/[^\s]+/i.test(prompt);
       type = hasUrl ? 'link' : 'form';
     }
 
     if (type === 'form') {
       const isExam = lower.includes('examen') || lower.includes('test') || lower.includes('évaluation') || lower.includes('quiz') || lower.includes('exam');
-      const isResto = lower.includes('restaurant') || lower.includes('repas') || lower.includes('menu') || lower.includes('café') || lower.includes('food');
+      const isResto = lower.includes('restaurant') || lower.includes('repas') || lower.includes('menu') || lower.includes('café') || lower.includes('food') || lower.includes('plat');
       const isEvent = lower.includes('event') || lower.includes('tournoi') || lower.includes('inscription') || lower.includes('conférence') || lower.includes('webinar') || lower.includes('workshop');
 
       let title = isEn ? 'Smart Blipzy Form' : 'Formulaire Intelligent Blipzy';
@@ -432,8 +512,8 @@ If type === "link":
       return {
         type: 'form',
         summary: isEn
-          ? `Custom form "${title}" configured with ${fields.length} optimized fields.`
-          : `Formulaire "${title}" avec ${fields.length} champs et validation optimisée.`,
+          ? `🎉 Done! Your form "${title}" is ready with ${fields.length} optimized fields. You can share or embed it right away!`
+          : `🎉 Et voilà ! Votre formulaire "${title}" est prêt avec ${fields.length} champs optimisés. Vous pouvez le partager immédiatement !`,
         data: {
           title,
           description: isEn
@@ -463,8 +543,8 @@ If type === "link":
         return {
           type: 'qr',
           summary: isEn
-            ? 'High-speed Guest WiFi QR Code ready for instant scanning.'
-            : 'QR Code WiFi généré avec configuration WPA automatique.',
+            ? '⚡ WiFi QR Code generated with instant WPA setup! Guests can scan to connect directly.'
+            : '⚡ QR Code WiFi généré avec configuration WPA automatique ! Vos invités scannent et sont connectés.',
           data: {
             title: isEn ? 'Guest High-Speed WiFi Access' : 'Accès Réseau WiFi Invités',
             slug: `wifi-${randomSuffix}`,
@@ -472,7 +552,7 @@ If type === "link":
             content: 'WIFI:T:WPA;S:Blipzy-Guest-HighSpeed;P:blipzy2026;;',
             destinationUrl: null,
             isDynamic: false,
-            foreground: '#071426',
+            foreground: '#0070F3',
             background: '#FFFFFF',
             dotStyle: 'ROUNDED',
             cornerStyle: 'ROUNDED',
@@ -480,15 +560,14 @@ If type === "link":
         };
       }
 
-      // Extraction de l'URL cible si fournie dans le prompt
       const urlMatch = prompt.match(/https?:\/\/[^\s"'<>]+/i);
       const targetUrl = urlMatch ? urlMatch[0] : (isWa ? 'https://wa.me/22900000000?text=Hello' : 'https://blipzy-ecru.vercel.app');
 
       return {
         type: 'qr',
         summary: isEn
-          ? 'Dynamic QR Code configured with high-resolution vector output.'
-          : 'QR Code Dynamique prêt pour impression haute résolution.',
+          ? `🚀 Dynamic QR Code created! You can edit its destination URL anytime without reprinting your flyers.`
+          : `🚀 QR Code dynamique créé ! Vous pourrez modifier sa destination à tout moment sans réimprimer vos supports.`,
         data: {
           title: isEn ? 'Dynamic Campaign QR Code' : 'QR Code Campagne Blipzy',
           slug: `qr-${randomSuffix}`,
@@ -496,7 +575,7 @@ If type === "link":
           content: targetUrl,
           destinationUrl: targetUrl,
           isDynamic: true,
-          foreground: '#2563EB',
+          foreground: '#0070F3',
           background: '#FFFFFF',
           dotStyle: 'CLASSY',
           cornerStyle: 'ROUNDED',
@@ -509,7 +588,6 @@ If type === "link":
     const targetUrl = urlMatch ? urlMatch[0] : 'https://blipzy-ecru.vercel.app';
     const randomSuffix = Math.random().toString(36).substring(2, 6);
 
-    // Extraction d'un titre représentatif
     let linkTitle = isEn ? 'Shortened Campaign Link' : 'Lien Court Optimisé';
     if (urlMatch) {
       try {
@@ -521,8 +599,8 @@ If type === "link":
     return {
       type: 'link',
       summary: isEn
-        ? `Optimized short link generated with analytics and UTM parameters.`
-        : `Lien court optimisé avec balises UTM pour le tracking.`,
+        ? `🔥 Link shortened with sub-200ms edge speed and real-time tracking enabled!`
+        : `🔥 Lien court généré avec redirection ultra-rapide (< 200 ms) et suivi des clics activé !`,
       data: {
         title: linkTitle,
         originalUrl: targetUrl,
@@ -531,6 +609,111 @@ If type === "link":
         utmMedium: 'cpc',
         utmCampaign: 'growth_2026',
       },
+    };
+  }
+
+  /**
+   * Réponses conversationnelles intelligentes, spirituelles et engageantes
+   */
+  private handleConversationalChat(lower: string, rawPrompt: string, isEn: boolean): AiGeneratedResponse {
+    // 1. Salutations & Présentation
+    if (
+      lower.includes('bonjour') ||
+      lower.includes('salut') ||
+      lower.includes('coucou') ||
+      lower.includes('hello') ||
+      lower.includes('hi') ||
+      lower.includes('hey')
+    ) {
+      return {
+        type: 'chat',
+        summary: isEn
+          ? `Hey there! 👋 I'm **Blipzy AI**, your personal copilot for links, QR codes, secure files, and high-converting forms!\n\nWhat are you working on today? Looking to boost sales, share files safely, or need some creative growth ideas? I'm all ears!`
+          : `Salut l'ami ! 👋 Je suis **Blipzy AI**, ton copilote tout-en-un pour tes liens, QR codes, fichiers protégés et formulaires !\n\nSur quoi tu travailles en ce moment ? Tu veux booster tes clics, protéger des documents confidentiels, ou tu as besoin d'idées marketing pour ton business ? Raconte-moi, je suis là pour toi !`,
+      };
+    }
+
+    // 2. Questions sur son identité / Qui es-tu ?
+    if (
+      lower.includes('qui es-tu') ||
+      lower.includes('tu es qui') ||
+      lower.includes('qui t\'a créé') ||
+      lower.includes('who are you') ||
+      lower.includes('what are you')
+    ) {
+      return {
+        type: 'chat',
+        summary: isEn
+          ? `I'm **Blipzy AI** — the brain behind the unified Blipzy engine! ⚡\n\nI can:\n- Chat with you, brainstorm digital strategy, and crack a joke.\n- Create smart short links with custom slugs in seconds.\n- Generate dynamic QR codes you can edit anytime without reprinting.\n- Set up interactive surveys or proctored anti-cheat exams.\n\nWhenever you want me to build something, just say "Create a link for..." or "Make a QR for..."!`
+          : `Je suis **Blipzy AI** — le copilote intelligent de Blipzy ! ⚡\n\nMes super-pouvoirs :\n- Discuter avec toi, brainstormer sur ta stratégie digitale et t'apporter des idées fraîches.\n- Te créer des liens courts ultra-rapides (< 200 ms) avec slugs personnalisés.\n- Générer des QR codes dynamiques modifiables à distance sans réimprimer tes flyers.\n- Concevoir des formulaires percutants ou des examens surveillés anti-triche.\n\nQuand tu veux qu'on passe à l'action, dis-moi juste "Crée-moi un QR pour..." ou "Fais-moi un formulaire" !`,
+      };
+    }
+
+    // 3. Demande d'idées marketing / croissance / restaurant / boutique WhatsApp
+    if (
+      lower.includes('idée') ||
+      lower.includes('conseil') ||
+      lower.includes('marketing') ||
+      lower.includes('restaurant') ||
+      lower.includes('vente') ||
+      lower.includes('vendre') ||
+      lower.includes('croissance') ||
+      lower.includes('growth') ||
+      lower.includes('client') ||
+      lower.includes('traffic') ||
+      lower.includes('business')
+    ) {
+      return {
+        type: 'chat',
+        summary: isEn
+          ? `Love the entrepreneurial spirit! 💡 Here are 3 killer growth tactics you can implement right now with Blipzy:\n\n1. **The WhatsApp Turbo-Link:** Put a branded short link (like \`blipzy.link/menu-vip\`) in your Instagram bio or WhatsApp status with pre-filled order text. You'll track exactly who clicks and when.\n\n2. **Dynamic Packaging QR Code:** Print a dynamic QR on your flyers, stickers, or packaging. If you launch a weekend discount, update the destination in Blipzy in 2 clicks — zero reprint cost!\n\n3. **Quick Feedback Loop:** Set up a 3-question satisfaction form offering a promo code at the end. Customers love it, and you get valuable phone/WhatsApp numbers.\n\nWant me to build one of these for you? Just say the word!`
+          : `J'adore cet esprit d'entrepreneur ! 💡 Voici 3 tactiques redoutables à déployer dès aujourd'hui avec Blipzy :\n\n1. **Le lien Turbo-WhatsApp :** Place un lien court personnalisé (du genre \`blipzy.link/menu-du-jour\`) en bio Insta ou sur tes statuts WhatsApp avec un texte de commande pré-rempli. Tu pourras voir exactement combien de personnes cliquent en direct !\n\n2. **Le QR Code dynamique sur packaging :** Imprime un QR code sur tes emballages ou flyers. Si ton offre change la semaine prochaine, tu modifies le lien dans Blipzy en 2 clics : zéro réimpression, zéro gaspillage !\n\n3. **Le mini-formulaire fidélité :** Crée un formulaire de 3 questions avec une note sur 5 et promets un avantage au client (ex: -10% ou boisson offerte). Tu récupères son contact et tu boostes tes retours.\n\nTu veux que je te prépare le lien court ou le QR code pour tester ça ? Dis-moi ce qui t'inspire !`,
+      };
+    }
+
+    // 4. Questions sur Blipzy ou ses fonctionnalités
+    if (
+      lower.includes('blipzy') ||
+      lower.includes('examen') ||
+      lower.includes('anti-triche') ||
+      lower.includes('exam') ||
+      lower.includes('fichier') ||
+      lower.includes('pin') ||
+      lower.includes('mobile money') ||
+      lower.includes('prix') ||
+      lower.includes('tarif')
+    ) {
+      return {
+        type: 'chat',
+        summary: isEn
+          ? `Blipzy is built to replace 4 separate tools with a single unified hub:\n\n- 🔗 **Short links:** Sub-200ms redirection worldwide.\n- 📱 **Dynamic QR codes:** Vector HD, editable destination anytime.\n- 🔒 **File transfer:** Up to 2GB with PIN protection & auto-destruction.\n- 📝 **Proctored Exams:** Fullscreen lock, tab-blur detection & countdown timer.\n- 💳 **Local & Global Payments:** MTN, Moov, Orange, Wave, and Cards!\n\nNeed help setting up any of these? Tell me what you'd like to test!`
+          : `Blipzy remplace 4 abonnements logiciels dispersés par une seule onde unifiée :\n\n- 🔗 **Liens courts :** Redirection éclair en moins de 200 ms.\n- 📱 **QR Codes dynamiques :** Haute définition vectorielle, modifiables à distance sans réimprimer.\n- 🔒 **Fichiers protégés :** Jusqu'à 2 Go avec code PIN et expiration automatique.\n- 📝 **Mode Examen certifié :** Plein écran forcé, détection des sorties d'écran et minuteur strict anti-triche.\n- 💳 **Paiements souverains :** Mobile Money (MTN, Moov, Orange, Wave, Celtiis) et cartes bancaires.\n\nTu veux qu'on configure un de ces outils ensemble ? Demande-moi !`,
+      };
+    }
+
+    // 5. Humour / Blague
+    if (
+      lower.includes('blague') ||
+      lower.includes('joke') ||
+      lower.includes('rigoler') ||
+      lower.includes('drole') ||
+      lower.includes('drôle') ||
+      lower.includes('funny')
+    ) {
+      return {
+        type: 'chat',
+        summary: isEn
+          ? `Haha, challenge accepted! 😄\n\nWhy did the dynamic QR code feel so relaxed during the major company rebranding?\n\nBecause it knew it wouldn't get thrown in the trash — its URL updates in the cloud while the static posters cry in the recycling bin! 📄🗑️\n\nReady to create something that never goes out of style?`
+          : `Haha, défi accepté ! 😄\n\nPourquoi le QR code dynamique ne stresse jamais quand l'entreprise change de menu ?\n\nParce qu'il sait qu'il ne finira pas à la poubelle : son URL se met à jour dans le cloud pendant que les affiches statiques pleurent au recyclage ! 📄🗑️\n\nAlors, prêt à créer un signal qui ne prend jamais une ride ?`,
+      };
+    }
+
+    // 6. Réponse par défaut riche et engageante
+    return {
+      type: 'chat',
+      summary: isEn
+        ? `I hear you loud and clear! 🚀 That's a great thought.\n\nOn Blipzy, everything starts with a signal: whether it's shortening a link, printing a smart dynamic QR, securing sensitive files, or launching an interactive quiz.\n\nWhenever you're ready, tell me: *"Create a short link for [url]"* or *"Build a customer survey"*, and I'll generate it on the spot!`
+        : `Message bien reçu ! 🚀 C'est une excellente réflexion.\n\nSur Blipzy, chaque interaction est un signal : qu'il s'agisse de propulser un lien court ultra-rapide, d'imprimer un QR code dynamique, de protéger un fichier confidentiel avec code PIN, ou de lancer un formulaire interactif.\n\nQuand tu veux passer à la vitesse supérieure, dis-moi par exemple : *"Crée-moi un lien court pour [ton URL]"* ou *"Fais-moi un formulaire d'inscription"*, et je te le prépare en direct !`,
     };
   }
 

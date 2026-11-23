@@ -1,10 +1,16 @@
-import { IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export enum AiGenerationMode {
   AUTO = 'auto',
+  CHAT = 'chat',
   FORM = 'form',
   QR = 'qr',
   LINK = 'link',
+}
+
+export interface ChatHistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
 }
 
 export class GenerateAiDto {
@@ -19,6 +25,10 @@ export class GenerateAiDto {
   @IsString()
   @IsOptional()
   language?: string;
+
+  @IsArray()
+  @IsOptional()
+  history?: ChatHistoryMessage[];
 
   @IsOptional()
   context?: Record<string, any>;
