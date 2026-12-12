@@ -78,6 +78,38 @@ export class PaymentsService {
   }
 
   /**
+   * Rétrograde le compte utilisateur vers le forfait Gratuit en 1 clic.
+   */
+  async downgradeToFree(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur introuvable.');
+    }
+
+    const updatedUser = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        plan: Plan.FREE,
+        planStatus: PlanStatus.FREE,
+        trialEndsAt: null,
+        subscriptionEndsAt: null,
+      },
+    });
+
+    return {
+      success: true,
+      message: 'Votre compte a été rétrogradé vers le forfait Gratuit.',
+      user: {
+        plan: updatedUser.plan,
+        planStatus: updatedUser.planStatus,
+      },
+    };
+  }
+
+  /**
    * Initie un paiement SebPay pour un abonnement
    */
   async initiatePayment(userId: string, dto: InitiatePaymentDto) {

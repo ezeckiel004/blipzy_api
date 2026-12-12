@@ -1,7 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { resolveEffectivePlan } from '../../common/utils/workspace-plan.helper.js';
+
+export type AnalyticsPeriod = 'today' | '7d' | '30d' | '90d' | 'all';
 
 export interface OverviewAnalyticsResponse {
+  meta?: {
+    plan: string;
+    maxPeriod: AnalyticsPeriod;
+    appliedPeriod: AnalyticsPeriod;
+  };
   summary: {
     totalInteractions: number;
     interactionsGrowth: number;
@@ -55,16 +63,41 @@ export class AnalyticsService {
 
   async getOverview(
     userId: string,
-    period: 'today' | '7d' | '30d' | '90d' = '7d',
+    period: AnalyticsPeriod = '7d',
     workspaceId?: string,
   ): Promise<OverviewAnalyticsResponse> {
+    const ctx = await resolveEffectivePlan(this.prisma, userId, workspaceId);
+    const maxPeriod: AnalyticsPeriod =
+      ctx.role === 'ADMIN' || ctx.plan === 'BUSINESS'
+        ? 'all'
+        : ctx.plan === 'PRO'
+        ? '90d'
+        : ctx.plan === 'STARTER'
+        ? '30d'
+        : '7d';
+
+    const periodRank: Record<AnalyticsPeriod, number> = {
+      today: 0,
+      '7d': 1,
+      '30d': 2,
+      '90d': 3,
+      all: 4,
+    };
+
+    const requestedRank = periodRank[period] ?? 1;
+    const maxRank = periodRank[maxPeriod];
+    const appliedPeriod: AnalyticsPeriod = requestedRank <= maxRank ? (periodRank[period] !== undefined ? period : '7d') : maxPeriod;
+
     const now = new Date();
     let days = 7;
-    if (period === 'today') days = 1;
-    else if (period === '30d') days = 30;
-    else if (period === '90d') days = 90;
+    if (appliedPeriod === 'today') days = 1;
+    else if (appliedPeriod === '30d') days = 30;
+    else if (appliedPeriod === '90d') days = 90;
+    else if (appliedPeriod === 'all') days = 365;
 
     const startDate = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const createdAtFilter = appliedPeriod === 'all' ? undefined : { gte: startDate };
+    const eventTake = appliedPeriod === 'all' ? 5000 : 1000;
 
     let targetWsId = workspaceId;
     if (!targetWsId) {
@@ -123,30 +156,30 @@ export class AnalyticsService {
     const [linkClicks, qrScans, fileDownloads, formSubmissions] = await Promise.all([
       linkIds.length > 0
         ? this.prisma.linkClick.findMany({
-            where: { linkId: { in: linkIds }, createdAt: { gte: startDate } },
+            where: { linkId: { in: linkIds }, ...(createdAtFilter ? { createdAt: createdAtFilter } : {}) },
             orderBy: { createdAt: 'desc' },
-            take: 1000,
+            take: eventTake,
           })
         : [],
       qrIds.length > 0
         ? this.prisma.qrScan.findMany({
-            where: { qrCodeId: { in: qrIds }, createdAt: { gte: startDate } },
+            where: { qrCodeId: { in: qrIds }, ...(createdAtFilter ? { createdAt: createdAtFilter } : {}) },
             orderBy: { createdAt: 'desc' },
-            take: 1000,
+            take: eventTake,
           })
         : [],
       fileIds.length > 0
         ? this.prisma.fileDownload.findMany({
-            where: { fileId: { in: fileIds }, createdAt: { gte: startDate } },
+            where: { fileId: { in: fileIds }, ...(createdAtFilter ? { createdAt: createdAtFilter } : {}) },
             orderBy: { createdAt: 'desc' },
-            take: 1000,
+            take: eventTake,
           })
         : [],
       formIds.length > 0
         ? this.prisma.formSubmission.findMany({
-            where: { formId: { in: formIds }, createdAt: { gte: startDate } },
+            where: { formId: { in: formIds }, ...(createdAtFilter ? { createdAt: createdAtFilter } : {}) },
             orderBy: { createdAt: 'desc' },
-            take: 1000,
+            take: eventTake,
           })
         : [],
     ]);
@@ -410,6 +443,11 @@ export class AnalyticsService {
       }));
 
     return {
+      meta: {
+        plan: ctx.plan,
+        maxPeriod,
+        appliedPeriod,
+      },
       summary: {
         totalInteractions,
         interactionsGrowth: 14.2,

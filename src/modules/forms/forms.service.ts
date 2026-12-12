@@ -26,6 +26,7 @@ const PLAN_FORM_LIMITS: Record<string, PlanFormLimits> = {
   FREE: { maxForms: 1 },
   STARTER: { maxForms: 5 },
   PRO: { maxForms: 99999 },
+  BUSINESS: { maxForms: 99999 },
 };
 
 @Injectable()
@@ -92,6 +93,12 @@ export class FormsService {
     if (usedForms >= limits.maxForms) {
       throw new ForbiddenException(
         `Vous avez atteint la limite de ${limits.maxForms} formulaire(s) actif(s) pour le forfait ${ctx.plan}. Passez à Starter ou Pro pour en créer davantage.`,
+      );
+    }
+
+    if (Boolean(dto.isExamMode) && ctx.role !== 'ADMIN' && ctx.plan !== 'PRO' && ctx.plan !== 'BUSINESS') {
+      throw new ForbiddenException(
+        'Le Mode Examen anti-triche est réservé aux forfaits Pro et Business. Passez au plan Pro pour l\'activer.',
       );
     }
 
@@ -280,6 +287,15 @@ export class FormsService {
 
     if (!isDirectOwner && !isMember) {
       throw new ForbiddenException("Vous n'avez pas les droits pour modifier ce formulaire.");
+    }
+
+    if (dto.isExamMode === true && !form.isExamMode) {
+      const ctx = await resolveEffectivePlan(this.prisma, userId, form.workspaceId || undefined);
+      if (ctx.role !== 'ADMIN' && ctx.plan !== 'PRO' && ctx.plan !== 'BUSINESS') {
+        throw new ForbiddenException(
+          'Le Mode Examen anti-triche est réservé aux forfaits Pro et Business. Passez au plan Pro pour l\'activer.',
+        );
+      }
     }
 
     let sanitizedFields = form.fieldsConfig;

@@ -30,7 +30,7 @@ export interface PlanFileLimits {
 
 const PLAN_LIMITS: Record<string, PlanFileLimits> = {
   FREE: {
-    maxFiles: 10,
+    maxFiles: 5,
     maxFileSize: 25 * 1024 * 1024, // 25 MB
     maxRetentionDays: 7,
     maxAlbumFiles: 15,
@@ -49,6 +49,13 @@ const PLAN_LIMITS: Record<string, PlanFileLimits> = {
     maxRetentionDays: 90,
     maxAlbumFiles: 250,
     maxAlbumTotalSize: 1024 * 1024 * 1024, // 1 Go
+  },
+  BUSINESS: {
+    maxFiles: 99999,
+    maxFileSize: 1024 * 1024 * 1024, // 1 Go
+    maxRetentionDays: 365,
+    maxAlbumFiles: 9999,
+    maxAlbumTotalSize: 2 * 1024 * 1024 * 1024, // 2 Go
   },
 };
 
@@ -242,20 +249,9 @@ export class FilesService {
       throw new BadRequestException('Veuillez sélectionner au moins un fichier pour cet album.');
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        _count: {
-          select: { sharedAlbums: true, sharedFiles: true },
-        },
-      },
-    });
+    const ctx = await resolveEffectivePlan(this.prisma, userId, workspaceId);
 
-    if (!user) {
-      throw new NotFoundException('Utilisateur introuvable.');
-    }
-
-    const limits = user.role === 'ADMIN'
+    const limits = ctx.role === 'ADMIN'
       ? {
           maxFiles: 99999,
           maxFileSize: 1024 * 1024 * 1024,
@@ -263,11 +259,11 @@ export class FilesService {
           maxAlbumFiles: 9999,
           maxAlbumTotalSize: 5 * 1024 * 1024 * 1024,
         }
-      : (PLAN_LIMITS[user.plan] || PLAN_LIMITS.FREE);
+      : (PLAN_LIMITS[ctx.plan] || PLAN_LIMITS.FREE);
 
     if (files.length > limits.maxAlbumFiles) {
       throw new BadRequestException(
-        `Cet album contient ${files.length} fichiers. La limite autorisée pour votre forfait ${user.plan} est de ${limits.maxAlbumFiles} fichiers par album.`,
+        `Cet album contient ${files.length} fichiers. La limite autorisée pour votre forfait ${ctx.plan} est de ${limits.maxAlbumFiles} fichiers par album.`,
       );
     }
 
@@ -276,7 +272,7 @@ export class FilesService {
       const maxMb = Math.round(limits.maxAlbumTotalSize / (1024 * 1024));
       const actualMb = (totalSize / (1024 * 1024)).toFixed(1);
       throw new BadRequestException(
-        `Le volume total de cet album (${actualMb} Mo) dépasse la limite autorisée (${maxMb} Mo) pour votre plan ${user.plan}.`,
+        `Le volume total de cet album (${actualMb} Mo) dépasse la limite autorisée (${maxMb} Mo) pour votre plan ${ctx.plan}.`,
       );
     }
 

@@ -8,6 +8,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { MailService } from '../../common/mail/mail.service.js';
 import { InviteMemberDto, UpdateMemberRoleDto, UpdateWorkspaceDto } from './dto/workspace.dto.js';
+import { resolveEffectivePlan } from '../../common/utils/workspace-plan.helper.js';
 
 @Injectable()
 export class WorkspacesService {
@@ -453,11 +454,25 @@ export class WorkspacesService {
       );
     }
 
-    const ownerMember = membership.workspace?.members?.find((m: any) => m.role === 'OWNER');
-    const effectivePlan = (ownerMember?.user?.plan || membership.user?.plan || 'FREE').toUpperCase();
+    const ctx = await resolveEffectivePlan(this.prisma, userId, membership.workspaceId);
+    const effectivePlan = ctx.plan;
+
+    // Vérification du branding personnalisé (Réservé à Starter, Pro, Business)
+    const isModifyingBranding =
+      Boolean(dto.logoUrl) ||
+      Boolean(dto.brandColor) ||
+      dto.hideBranding === true ||
+      dto.removeBranding === true ||
+      Boolean(dto.footerText);
+
+    if (isModifyingBranding && effectivePlan === 'FREE' && ctx.role !== 'ADMIN') {
+      throw new ForbiddenException(
+        'La personnalisation de marque est réservée aux forfaits Starter, Pro et Business.',
+      );
+    }
 
     // Vérification de la restriction du nom de domaine personnalisé (Réservé au plan BUSINESS)
-    if (dto.customDomain && effectivePlan !== 'BUSINESS') {
+    if (dto.customDomain && effectivePlan !== 'BUSINESS' && ctx.role !== 'ADMIN') {
       throw new ForbiddenException(
         'Le nom de domaine personnalisé est réservé exclusivement aux abonnés du forfait Business.',
       );
@@ -547,21 +562,27 @@ export class WorkspacesService {
       );
     }
 
-    const ownerMember = membership.workspace.members.find((m: any) => m.role === 'OWNER');
-    const plan = (ownerMember?.user?.plan || currentUser.plan || 'FREE').toUpperCase();
+    const ctx = await resolveEffectivePlan(this.prisma, userId, membership.workspaceId);
+    const plan = ctx.plan;
 
     // RÈGLE MÉTIER BLIPZY : Selon le plan de l'espace (porté par son propriétaire)
-    if (plan === 'FREE' || plan === 'STARTER') {
+    if ((plan === 'FREE' || plan === 'STARTER') && ctx.role !== 'ADMIN') {
       throw new ForbiddenException(
-        "La gestion d'équipe et l'invitation de collaborateurs sont disponibles à partir du forfait Pro (2 membres) et Business (3+ membres). Veuillez mettre à niveau votre forfait.",
+        "La gestion d'équipe et l'invitation de collaborateurs sont disponibles à partir du forfait Pro (2 membres) et Business (3 membres). Veuillez mettre à niveau votre forfait.",
       );
     }
 
     const currentMembersCount = membership.workspace.members.length;
 
-    if (plan === 'PRO' && currentMembersCount >= 2) {
+    if (plan === 'PRO' && currentMembersCount >= 2 && ctx.role !== 'ADMIN') {
       throw new ForbiddenException(
-        'La limite de 2 sièges d’équipe pour le forfait Pro est atteinte. Passez au forfait Business pour inviter jusqu’à 3 collaborateurs ou plus.',
+        'La limite de 2 sièges d’équipe pour le forfait Pro est atteinte. Passez au forfait Business pour inviter jusqu’à 3 collaborateurs.',
+      );
+    }
+
+    if (plan === 'BUSINESS' && currentMembersCount >= 3 && ctx.role !== 'ADMIN') {
+      throw new ForbiddenException(
+        'La limite de 3 sièges d’équipe pour le forfait Business est atteinte. Contactez le support pour ajouter des collaborateurs supplémentaires.',
       );
     }
 

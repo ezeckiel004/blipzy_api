@@ -11,7 +11,7 @@ export class AnalyticsController {
   @Get('overview')
   async getOverview(
     @CurrentUser('id') userId: string,
-    @Query('period') period?: 'today' | '7d' | '30d' | '90d',
+    @Query('period') period?: 'today' | '7d' | '30d' | '90d' | 'all',
     @Query('workspaceId') queryWsId?: string,
     @Headers('x-workspace-id') headerWsId?: string,
   ) {

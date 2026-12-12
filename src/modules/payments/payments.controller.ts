@@ -29,6 +29,13 @@ export class PaymentsController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Post('downgrade-free')
+  @HttpCode(HttpStatus.OK)
+  async downgradeToFree(@CurrentUser('id') userId: string) {
+    return await this.paymentsService.downgradeToFree(userId);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Post('initiate')
   @HttpCode(HttpStatus.OK)
   async initiatePayment(
